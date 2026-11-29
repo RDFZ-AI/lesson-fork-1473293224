@@ -2,6 +2,23 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-11-29
+
+### 新增
+
+- F2 智能自适应：`useLayoutTier`（断点 + pointer + 触控点 + 性能分档）、`styles/breakpoints.css`（44px 触控、手机底部操作条）。
+- F3 页内取景（B 通道）：`getUserMedia` 取景、canvas 抓帧、手电开关、3 分钟上限、离开页面释放视频流；仅触屏小屏显示，失败自动隐藏。
+- `nginx/routes.conf`：`/` 与 `/v4/` 灰度分流、`/api` 反代。
+
+### 未完成
+
+- F1 跨端同步：缺少 `questions.row_version/updated_at` 变更源，且 refresh 为无状态 JWT、无法按设备吊销；需先改认证与题库模型，本轮不冒险落地。
+
+### 校验
+
+- `npm run build`、`npm run check:secrets` 通过。
+- 375 / 1440 两档：无横向溢出；375 显示页内取景入口，1440 隐藏。
+
 ## [0.2.0] - 2026-11-29
 
 ### 新增

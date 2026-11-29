@@ -12,12 +12,14 @@ import { ReviewView } from './pages/ReviewView'
 import { FeynmanView } from './pages/FeynmanView'
 import { ReviewResultView } from './pages/ReviewResultView'
 import { SettingsPanel } from './components/SettingsPanel'
+import { useLayoutTier } from './features/responsive/useLayoutTier'
 import { Badge, Banner, Spinner, Stepper } from './components/ui'
 
 const STEPS = ['拍照上传', '双通道识别', '回显确认', '首次批改']
 type View = 'flow' | 'ledger' | 'review' | 'feynman' | 'bank'
 
 export default function App() {
+  useLayoutTier()
   const flow = useFlow()
   const { state } = flow
   const [user, setUser] = useState<PublicUser | null>(null)

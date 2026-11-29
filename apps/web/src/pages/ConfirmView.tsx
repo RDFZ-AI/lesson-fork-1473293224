@@ -191,6 +191,23 @@ export function ConfirmView({ flow }: { flow: FlowApi }) {
           </div>
         </div>
       </div>
+
+      <div className="mobile-actionbar">
+        <div className="hint">
+          {unresolvedConflicts.length > 0
+            ? `还有 ${unresolvedConflicts.length} 处冲突未裁定`
+            : included.length === 0
+              ? '至少保留 1 个步骤'
+              : '确认后生成 ConfirmedSolution v1'}
+        </div>
+        <button
+          className="btn btn-primary"
+          disabled={!canConfirm}
+          onClick={() => void flow.confirmSolution(note)}
+        >
+          确认无误
+        </button>
+      </div>
     </>
   )
 }

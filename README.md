@@ -2,7 +2,7 @@
 
 > 拍一张错题照片，走完「识别 → 确认 → 定位 → 诊断 → 复习 → 重讲」的完整闭环。
 
-[![version](https://img.shields.io/badge/version-0.2.0-8a4b2a)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.3.0-8a4b2a)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-2f6f4e)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A520-3c6e9f)](package.json)
 
@@ -32,6 +32,8 @@
 | 阶段 | 能力 | 说明 |
 |---|---|---|
 | ① 拍照 | 相册/相机上传、拖拽 | 单张 ≤12MB；EXIF 校正、长边降采样、感知哈希去重 |
+| 页内取景（B） | 触屏小屏可选通道 | `getUserMedia` + canvas 抓帧；能力不可用则隐藏；离开页面释放视频流 |
+| 设备适配 | 一套代码三档布局 | 断点 768/1024 + pointer + 触控点；手机底部操作条、44px 触控目标 |
 | ② 识别 | 双通道并行 | 印刷体（DeepSeek-OCR）+ 手写（GLM-5.3-Flash）；冲突按 bbox 重叠互校 |
 | ②b 确认 | 强制回显确认 | 服务端三重校验（`CONFIRM_REQUIRED` / `CONFLICT_UNRESOLVED` / `STALE_CONFIRM`） |
 | ③ 定位 | 题库检索 + 未命中自解 | 命中给知识点与标准解；未命中标注"模型独立解答"并可继续 |
@@ -43,7 +45,17 @@
 | 账号 | 邮箱注册登录 | scrypt 加盐、JWT + refresh；所有查询按 `owner_id` 隔离 |
 | PWA | 应用外壳缓存 | Service Worker 只缓存静态外壳，`/api` 一律绕过 |
 
-**尚未实现**：⑦ PDF 归档、⑭ 整卷批量导入、双路检索互校、家长/学生多档案。对应入口在界面中置灰，不以静态页充数。
+**尚未实现**：⑦ PDF 归档、⑭ 整卷批量导入、双路检索互校、家长/学生多档案、F1 跨端同步（协议依赖 `questions` 表与可吊销 refresh，见「已知限制」）。对应入口在界面中置灰，不以静态页充数。
+
+## v0.3 迭代内容（F2 / F3）
+
+| 项 | 状态 | 落地 |
+|---|---|---|
+| F2 智能自适应 | 已实现 | `features/responsive/useLayoutTier.ts` + `styles/breakpoints.css`；断点/pointer/触控点判定，手机底部操作条、44px 触控目标 |
+| F3 页内取景（B 通道） | 已实现（单张） | `features/capture/CameraCapture.tsx`；仅触屏小屏显示，能力不可用自动隐藏，卸载/切后台释放视频流，3 分钟上限 |
+| F1 跨端同步 | 未实现 | 依赖 `questions` 表与可吊销 refresh；本轮不修改认证模型，避免半套同步破坏判题快照 |
+
+F3 的多页连续拍摄需要 ⑭ 批量导入承载；在 ⑭ 落地前，取景队列只使用所选一张，其余不落库。
 
 ## 界面
 
@@ -123,6 +135,8 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 
 ## 目录结构
 
+> 仓库没有独立旧站：`apps/web` 即当前主应用。迭代说明 §3.1 的 `/v4/` 入口以 `nginx/routes.conf` 的路径前缀 + `src/features/` 分层落地，不复制旧组件（避免双维护）。
+
 ```text
 .
 ├── apps/
@@ -141,10 +155,12 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 │       ├── public/             # favicon、manifest、Service Worker
 │       └── src/
 │           ├── components/     # 图像框选、步骤卡、设置面板等
+│           ├── features/       # 本轮迭代：capture（页内取景）/ responsive（布局分档）
 │           ├── pages/          # 登录 / 上传 / 识别 / 确认 / 批改 / 台账 / 复习 / 费曼
 │           ├── store/          # 流程状态机
-│           └── styles/         # 设计变量与页面样式
+│           └── styles/         # 设计变量、页面样式、断点规范
 ├── docs/                       # 设计与验证文档 + 截图
+├── nginx/routes.conf           # / 与 /v4/ 灰度分流、/api 反代
 ├── scripts/                    # 样本生成、端到端与 UI 走查、OCR 验证
 ├── .env.example
 ├── .github/workflows/ci.yml
@@ -195,8 +211,10 @@ CI（GitHub Actions）在每次 push / PR 时执行 `npm ci → typecheck → bu
 1. **OCR 精度**：DeepSeek-OCR 对上下标与 `lg/log` 易误读，且不返回 bbox；双通道互校会降级为"仅手写"。必须保留人工确认。详见 [OCR 替换验证](docs/ocr-replacement-verification.md)。
 2. **题库规模**：内置 8 道演示题，用于跑通闭环，不是完整题库。
 3. **单档案**：暂不支持家长/学生多档案切换。
-4. **未实现**：⑦ PDF 归档、⑭ 整卷批量导入、双路检索互校。
-5. **样本覆盖**：自动化验证基于合成图，真实拍照的倾斜、阴影、折痕尚未纳入回归。
+4. **未实现**：⑦ PDF 归档、⑭ 整卷批量导入、双路检索互校、F1 跨端同步。
+5. **F1 未落地的原因**：同步协议需要 `questions.row_version/updated_at` 作为下行变更源，而题库是代码常量；设备远程登出需要可吊销的 refresh，当前是无状态 JWT。两者都会改动认证与题库模型，超出本轮「不改主逻辑」的边界。
+6. **连拍只取一张**：F3 的页内取景可连拍并选一张继续，多页批量提交要等 ⑭ 落地；未选中的帧只留在内存，不落库。
+7. **样本覆盖**：自动化验证基于合成图，真实拍照的倾斜、阴影、折痕尚未纳入回归。
 
 ## 文档
 

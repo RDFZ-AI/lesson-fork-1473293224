@@ -2,12 +2,15 @@ import { useRef, useState } from 'react'
 import type { FlowApi } from '../store/useFlow'
 import { describeBytes, SHARPNESS_HINT } from '../lib/image'
 import { Badge, Banner, PanelHead, Spinner } from '../components/ui'
+import { CameraCapture, canLiveCapture } from '../features/capture/CameraCapture'
 
 export function UploadView({ flow }: { flow: FlowApi }) {
   const { state } = flow
   const cameraRef = useRef<HTMLInputElement>(null)
   const galleryRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
+  const [liveOpen, setLiveOpen] = useState(false)
+  const [liveOk] = useState(canLiveCapture)
 
   const ready = Boolean(state.uploadMeta) && !state.uploading
 
@@ -49,6 +52,11 @@ export function UploadView({ flow }: { flow: FlowApi }) {
                 <button className="btn" onClick={() => galleryRef.current?.click()}>
                   从相册选择
                 </button>
+                {liveOk && (
+                  <button className="btn" onClick={() => setLiveOpen(true)}>
+                    页内取景
+                  </button>
+                )}
               </div>
               <div className="hint" style={{ marginTop: 10 }}>
                 桌面端可直接拖拽图片到此处 · 单张 ≤ 12MB
@@ -149,6 +157,15 @@ export function UploadView({ flow }: { flow: FlowApi }) {
           </span>
         </label>
       </section>
+
+      <CameraCapture
+        open={liveOpen}
+        onClose={() => setLiveOpen(false)}
+        onUse={(f) => {
+          setLiveOpen(false)
+          void flow.pickFile(f, state.isExam)
+        }}
+      />
 
       <section className="panel">
         <PanelHead
