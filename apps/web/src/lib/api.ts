@@ -273,6 +273,41 @@ export const api = {
   record: (task_id: string) => request<GradeResult & { created_at: string }>(`/records/${task_id}`),
 
   modelsHealth: () => request<ModelsHealth>('/models/health'),
+
+  /* ------------------------------ V4 新增接口 ------------------------------ */
+
+  ledger: (params: { labels?: string[]; state?: string; days?: number } = {}) => {
+    const qs = new URLSearchParams()
+    if (params.labels?.length) qs.set('labels', params.labels.join(','))
+    if (params.state) qs.set('state', params.state)
+    if (params.days) qs.set('days', String(params.days))
+    return request<any>(`/ledger${qs.toString() ? `?${qs.toString()}` : ''}`)
+  },
+  ledgerDetail: (grade_task_id: string) => request<any>(`/ledger/${grade_task_id}`),
+
+  reviewToday: () => request<any>('/review/today'),
+  reviewDetail: (grade_task_id: string) => request<any>(`/review/${grade_task_id}`),
+  reviewSubmit: (grade_task_id: string, confirm_id: string) =>
+    request<any>(`/review/${grade_task_id}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ confirm_id }),
+    }),
+
+  feynmanStart: (grade_task_id: string) =>
+    request<any>('/feynman/start', { method: 'POST', body: JSON.stringify({ grade_task_id }) }),
+  feynmanGet: (session_id: string) => request<any>(`/feynman/${session_id}`),
+  feynmanByGrade: (grade_task_id: string) => request<any>(`/feynman/by-grade/${grade_task_id}`),
+  feynmanAnswer: (session_id: string, answer: string, input_mode: 'text' | 'voice' = 'text') =>
+    request<any>(`/feynman/${session_id}/answer`, {
+      method: 'POST',
+      body: JSON.stringify({ answer, input_mode }),
+    }),
+
+  asr: async (file: Blob, filename = 'answer.webm') => {
+    const form = new FormData()
+    form.append('file', file, filename)
+    return request<{ text: string; meta: any }>('/asr', { method: 'POST', body: form })
+  },
 }
 
 export interface RecordItem {

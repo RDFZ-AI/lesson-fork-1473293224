@@ -384,3 +384,79 @@ export const QUESTION_MAP = new Map(QUESTIONS.map((q) => [q.question_id, q]))
 export function questionsByTopic(topic: 'exponential' | 'logarithm') {
   return QUESTIONS.filter((q) => q.topic === topic)
 }
+
+/* -------------------------------------------------------------------------- */
+/* V4：判据（pass_criteria）与反例槽（misconceptions）                         */
+/* 判题只按判据逐条判；无判据的节点不判分（no_rubric）。                        */
+/* -------------------------------------------------------------------------- */
+
+const RUBRIC: Record<string, string> = {
+  'M-EXP-001#n1': '写出 2^{0.3}<2^{0.5}（或明确说明底数 2>1 时指数越大幂越大），并得 a<b',
+  'M-EXP-001#n2': '说明 0.5^{0.3}<0.5^{0}=1，从而 c<1',
+  'M-EXP-001#n3': '串联得 b>a>c，三个不等号方向都正确',
+  'M-EXP-002#n1': '设 t=2^x 且明确 t>0',
+  'M-EXP-002#n2': '原方程化为 t^2-5t+4=0',
+  'M-EXP-002#n3': '因式分解 (t-1)(t-4)=0，得到 t=1 或 t=4 两个解',
+  'M-EXP-002#n4': '两个解都回代，写出 x=0 与 x=2',
+  'M-EXP-003#n1': '令指数部分 x-1=0，得 x=1（而不是令 x=0）',
+  'M-EXP-003#n2': '代回得 y=a^{0}+2=3',
+  'M-EXP-003#n3': '写出定点坐标 (1,3)',
+  'M-EXP-004#n1': '配方得 t=(x-1)^{2}-1≥-1',
+  'M-EXP-004#n2': '指出外层 y=(1/2)^t 关于 t 递减',
+  'M-EXP-004#n3': '由 t≥-1 得 y≤2',
+  'M-EXP-004#n4': '补上指数函数值域 y>0，最终 (0,2]',
+  'M-LOG-001#n1': '合并 lg25+lg4=lg100=2',
+  'M-LOG-001#n2': '用恒等式得 2^{log_2 3}=3',
+  'M-LOG-001#n3': '求和得 5',
+  'M-LOG-002#n1': '写出真数大于 0：x^2-3x+2>0',
+  'M-LOG-002#n2': '因式分解 (x-1)(x-2)>0',
+  'M-LOG-002#n3': '开口向上取两边：x<1 或 x>2',
+  'M-LOG-003#n1': '把 12 拆成 2^2×3',
+  'M-LOG-003#n2': '用积的对数与幂的对数展开为 2log_a2+log_a3',
+  'M-LOG-003#n3': '代入得 2m+n',
+  'M-LOG-004#n1': '由底数 2>1 得 a=log_2 3>1',
+  'M-LOG-004#n2': '由 1<2<3 得 0<b=log_3 2<1',
+  'M-LOG-004#n3': '由底数 0.5<1 得 c=log_{0.5}3<0',
+  'M-LOG-004#n4': '综合排序得 a>b>c',
+}
+
+const MISCONCEPTIONS: Record<string, { id: string; claim: string }[]> = {
+  'M-EXP-001': [{ id: 'MC_IGNORE_BASE', claim: '指数大的数一定大，不用看底数' }],
+  'M-EXP-002': [{ id: 'MC_DROP_ROOT', claim: '换元后只解出一个根就够了' }],
+  'M-EXP-003': [{ id: 'MC_ANCHOR_ZERO', claim: '定点就是令 x=0 求出的点' }],
+  'M-EXP-004': [{ id: 'MC_NO_POSITIVE', claim: '值域只看到上界，忘了指数函数恒大于 0' }],
+  'M-LOG-001': [{ id: 'MC_LOG_ADD', claim: 'lg25+lg4 可以直接把真数相加得 lg29' }],
+  'M-LOG-002': [{ id: 'MC_INTERVAL', claim: '二次不等式开口向上时取两根之间' }],
+  'M-LOG-003': [{ id: 'MC_COEFF', claim: '2log_a2 可以直接写成 log_a 2 的平方系数' }],
+  'M-LOG-004': [{ id: 'MC_BASE_LT1', claim: '底数小于 1 时对数函数仍然递增' }],
+}
+
+for (const q of QUESTIONS) {
+  for (const n of q.standard_solution.nodes) {
+    n.pass_criteria = RUBRIC[`${q.question_id}#${n.node_id}`]
+  }
+  const mc = MISCONCEPTIONS[q.question_id]
+  if (mc && q.standard_solution.nodes[0]) {
+    q.standard_solution.nodes[0].misconceptions = mc
+  }
+}
+
+/* V4：变异槽（供费曼提问取数；文档要求节点可带 mutation_candidates） */
+const MUTATIONS: Record<string, { op: string; from: string; to: string }[]> = {
+  'M-EXP-001#n1': [{ op: '换底数', from: '底数 2', to: '底数 0.5' }],
+  'M-EXP-001#n3': [{ op: '换数字', from: '0.3', to: '0.5' }],
+  'M-EXP-002#n1': [{ op: '换系数', from: '4^x', to: '9^x' }],
+  'M-EXP-003#n1': [{ op: '换平移', from: 'x-1', to: 'x+1' }],
+  'M-EXP-004#n1': [{ op: '换底数', from: '1/2', to: '2' }],
+  'M-LOG-001#n1': [{ op: '换底', from: 'lg', to: 'ln' }],
+  'M-LOG-002#n1': [{ op: '换常数项', from: 'x^2-3x+2', to: 'x^2-3x-2' }],
+  'M-LOG-003#n1': [{ op: '换数字', from: '12', to: '18' }],
+  'M-LOG-004#n3': [{ op: '换底数', from: '0.5', to: '2' }],
+}
+
+for (const q of QUESTIONS) {
+  for (const n of q.standard_solution.nodes) {
+    const m = MUTATIONS[`${q.question_id}#${n.node_id}`]
+    if (m) n.mutation_candidates = m
+  }
+}

@@ -2,6 +2,7 @@ import { SAMPLE_MAP, blockBBox, blockOf, type Sample } from '../bank/samples'
 import { QUESTION_MAP } from '../bank/questions'
 import type {
   OcrBlock,
+  OcrOutput,
   OcrFormula,
   RemovedMark,
   SolutionNode,
@@ -9,17 +10,13 @@ import type {
   VisionStep,
 } from '../types'
 
+export type { OcrOutput }
+
 /**
  * Mock Provider：用作者标注的 8 条样本模拟两个通道的**独立输出**。
  * 关键设计：OCR 通道与 Vision 通道各自返回自己的读数，diff 由 merge 层真实计算，
  * 而不是把「冲突结论」直接写死——这样确认页的互校逻辑与真实模式完全同构。
  */
-
-export interface OcrOutput {
-  stem: OcrBlock[]
-  formulas: OcrFormula[]
-  layout: { regions: { kind: string; bbox: [number, number, number, number] }[] }
-}
 
 export interface VisionOutput {
   steps: VisionStep[]
@@ -70,6 +67,8 @@ export function mockOcr(sample: Sample): OcrOutput {
         }),
       ],
     },
+    layout_source: 'model',
+    conf_source: 'model',
   }
 }
 

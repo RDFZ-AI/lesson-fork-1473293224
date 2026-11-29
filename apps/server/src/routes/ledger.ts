@@ -1,0 +1,143 @@
+import type { FastifyInstance } from 'fastify'
+import { requireUser } from '../auth'
+import { repo } from '../store/db'
+import { ERROR_LABELS } from '../types'
+
+type LedgerState = 'mastered' | 'reviewing' | 'pending'
+
+/** V4 §15.5：台账三态只用于展示与筛选，不写回判题结论 */
+function stateOf(gradeTaskId: string, ownerId: string): { state: LedgerState; reason: string; probability: number | null } {
+  const g = repo.getGrading(gradeTaskId)
+  if (!g) return { state: 'pending', reason: '无批改记录', probability: null }
+
+  const allNodesCorrect =
+    g.result.node_judgement.length > 0 && g.result.node_judgement.every((n) => n.verdict === 'correct')
+
+  const sessions = repo.listSessions(ownerId, gradeTaskId)
+  const latest = sessions[0]
+  if (!latest) return { state: 'pending', reason: '尚未开展费曼检验', probability: null }
+
+  const rounds = repo.listRounds(latest.session_id)
+  const round2 = rounds.find((r) => r.idx === 2)
+  if (!round2) {
+    return { state: 'pending', reason: '仅完成提问，未重讲', probability: null }
+  }
+  if (!round2.effective_verdict) {
+    return { state: 'pending', reason: '重讲轮未评分', probability: null }
+  }
+  if (round2.effective_verdict === 'uncertain') {
+    return { state: 'pending', reason: '低置信，未做判定', probability: latest.mastery_probability ?? null }
+  }
+
+  const p = latest.mastery_probability ?? 0
+  const mastered =
+    allNodesCorrect &&
+    round2.effective_verdict === 'mastered' &&
+    !round2.jargon_flag &&
+    !latest.memorized_recitation &&
+    p >= 0.75
+
+  if (mastered) return { state: 'mastered', reason: '第 2 轮讲清且无术语代替', probability: p }
+  if (!allNodesCorrect) return { state: 'reviewing', reason: '存在未通过的节点', probability: p }
+  if (round2.jargon_flag) return { state: 'reviewing', reason: '用术语代替了解释', probability: p }
+  if (latest.memorized_recitation) return { state: 'reviewing', reason: '疑似记忆复述', probability: p }
+  return { state: 'reviewing', reason: '第 2 轮未讲清', probability: p }
+}
+
+export default async function ledgerRoutes(app: FastifyInstance) {
+  app.get('/api/ledger', async (req) => {
+    const user = requireUser(req)
+    const q = (req.query ?? {}) as { labels?: string; state?: string; days?: string }
+
+    const labels = String(q.labels ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => (ERROR_LABELS as string[]).includes(s))
+    const stateFilter = ['mastered', 'reviewing', 'pending'].includes(String(q.state)) ? String(q.state) : null
+    const days = Math.min(365, Math.max(1, Number(q.days ?? 0) || 0))
+
+    const rows = repo.listGradings(user.user_id, { labels, limit: 100 }).map((r) => {
+      const g = repo.getGrading(r.task_id)!
+      const sol = repo.getConfirmation(g.confirm_id)
+      const loc = sol ? repo.getLocate(sol.confirm_id) : undefined
+      const schedule = repo.getSchedule(r.task_id)
+      const s = stateOf(r.task_id, user.user_id)
+      const pdf = repo.listPdfs(user.user_id).find((p) => p.scope.includes(r.task_id))
+      return {
+        grade_task_id: r.task_id,
+        question_id: r.question_id,
+        short_id: (r.question_id ?? r.task_id).slice(-6).toUpperCase(),
+        source_type: r.source_type,
+        created_at: r.created_at,
+        knowledge_points: loc?.knowledge_points ?? [],
+        stem: (loc?.stem ?? r.stem_snippet ?? '').replace(/\$/g, '').slice(0, 60),
+        primary_label: r.primary_label,
+        first_error_step: r.first_error_step,
+        overall: r.overall,
+        mastery: s.state,
+        mastery_reason: s.reason,
+        mastery_probability: s.probability,
+        next_due_at: schedule?.due_at ?? null,
+        review_count: schedule?.review_count ?? 0,
+        overdue: Boolean(schedule && schedule.due_at < new Date().toISOString()),
+        pdf_id: pdf?.pdf_id ?? null,
+        pdf_status: pdf?.status ?? null,
+      }
+    })
+
+    const filtered = rows.filter((r) => {
+      if (stateFilter && r.mastery !== stateFilter) return false
+      if (days) {
+        const cutoff = Date.now() - days * 24 * 3600 * 1000
+        if (new Date(r.created_at).getTime() < cutoff) return false
+      }
+      return true
+    })
+
+    const now = new Date().toISOString()
+    const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
+    const all = repo.listGradings(user.user_id, { limit: 100 }).length
+    const dueCount = repo.listDueSchedules(user.user_id, now).length
+    const weekNew = rows.filter((r) => r.created_at >= weekAgo).length
+    const needImprove = rows.filter((r) => r.mastery === 'reviewing').length
+
+    const groups = ERROR_LABELS.map((label) => ({
+      label,
+      count: rows.filter((r) => r.primary_label === label).length,
+    })).sort((a, b) => b.count - a.count)
+
+    return {
+      items: filtered,
+      total: all,
+      filtered: filtered.length,
+      stats: { due: dueCount, week_new: weekNew, need_improve: needImprove },
+      label_groups: groups,
+      filters: { labels, state: stateFilter, days },
+    }
+  })
+
+  app.get('/api/ledger/:grade_task_id', async (req) => {
+    const user = requireUser(req)
+    const { grade_task_id } = req.params as { grade_task_id: string }
+    const g = repo.getGrading(grade_task_id)
+    if (!g || g.owner_id !== user.user_id) {
+      const { err } = await import('../lib/errors')
+      throw err.notFound('错题记录')
+    }
+    const sol = repo.getConfirmation(g.confirm_id)
+    const loc = sol ? repo.getLocate(sol.confirm_id) : undefined
+    const sessions = repo.listSessions(user.user_id, grade_task_id).map((s) => ({
+      ...s,
+      rounds: repo.listRounds(s.session_id),
+    }))
+    return {
+      grading: g.result,
+      locate: loc ? { stem: loc.stem, knowledge_points: loc.knowledge_points, source: loc.source } : null,
+      schedule: repo.getSchedule(grade_task_id) ?? null,
+      attempts: repo.listAttempts(user.user_id, grade_task_id),
+      feynman: sessions,
+      state: stateOf(grade_task_id, user.user_id),
+      pdfs: repo.listPdfs(user.user_id).filter((p) => p.scope.includes(grade_task_id)),
+    }
+  })
+}

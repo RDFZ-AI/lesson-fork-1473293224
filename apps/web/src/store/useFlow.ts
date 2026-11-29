@@ -28,7 +28,7 @@ export interface EditableStep {
   resolvedChoice: 'ocr' | 'vision' | 'manual' | null
 }
 
-export type Phase = 'boot' | 'upload' | 'recognizing' | 'confirming' | 'grading' | 'graded'
+export type Phase = 'boot' | 'upload' | 'recognizing' | 'confirming' | 'grading' | 'graded' | 'reviewed'
 
 export interface FlowError {
   title: string
@@ -70,6 +70,8 @@ const EMPTY: FlowState = {
   error: null,
   edits: [],
   stageText: '',
+  redoOf: null,
+  reviewResult: null,
 }
 
 export interface FlowState {
@@ -92,6 +94,9 @@ export interface FlowState {
   error: FlowError | null
   edits: EditLog[]
   stageText: string
+  /** 复做模式：不为空时，确认后提交到 ⑤ 的分步判题，而不是再次首次批改 */
+  redoOf: string | null
+  reviewResult: any | null
 }
 
 let seq = 0
@@ -456,6 +461,12 @@ export function useFlow() {
       patch({ phase: 'grading', stageText: '正在提交确认结果', error: null, grade: null, locate: null })
       try {
         const confirm = await api.confirm(payload)
+        if (state.redoOf) {
+          patch({ confirm, stageText: '按节点判题' })
+          const reviewResult = await api.reviewSubmit(state.redoOf, confirm.confirm_id)
+          patch({ phase: 'reviewed', reviewResult })
+          return
+        }
         patch({ confirm, stageText: '题库检索中' })
         const locate = await api.locate(confirm.confirm_id)
         patch({ locate, stageText: '生成批改报告' })
@@ -486,6 +497,12 @@ export function useFlow() {
   )
 
   /* -------------------------------- 重置 -------------------------------- */
+
+  const startRedo = useCallback((gradeTaskId: string) => {
+    if (preparedRef.current) URL.revokeObjectURL(preparedRef.current.url)
+    preparedRef.current = null
+    setState((s) => ({ ...EMPTY, meta: s.meta, phase: 'upload', redoOf: gradeTaskId }))
+  }, [])
 
   const reset = useCallback(() => {
     if (preparedRef.current) URL.revokeObjectURL(preparedRef.current.url)
@@ -519,6 +536,7 @@ export function useFlow() {
     confirmSolution,
     reset,
     clearError,
+    startRedo,
   }
 }
 

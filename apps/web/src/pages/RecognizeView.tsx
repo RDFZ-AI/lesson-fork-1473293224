@@ -4,7 +4,7 @@ import { Spinner } from '../components/ui'
 
 const STAGES = [
   { label: '版面切分与区域定位', at: 12, note: '切出题干、图形、作答区' },
-  { label: '印刷体识别 · PaddleOCR-VL', at: 30, note: '题干、公式、版面结构' },
+  { label: '印刷体识别 · DeepSeek-OCR', at: 30, note: '题干与公式文字' },
   { label: '手写识别与切片 · GLM-5.3-Flash', at: 60, note: '逐步切片、划掉项分离' },
   { label: '双通道互校', at: 85, note: '逐字符 / 逐公式 / 逐切片比对' },
   { label: '整理确认页', at: 96, note: '标注冲突与低置信' },

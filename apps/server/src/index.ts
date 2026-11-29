@@ -13,6 +13,10 @@ import metaRoutes from './routes/meta'
 import flowRoutes from './routes/flow'
 import recordRoutes from './routes/records'
 import modelRoutes from './routes/models'
+import reviewRoutes from './routes/review'
+import feynmanRoutes from './routes/feynman'
+import ledgerRoutes from './routes/ledger'
+import asrRoutes from './routes/asr'
 
 ensureDirs()
 repo.seedDemoUser()
@@ -72,6 +76,10 @@ await app.register(metaRoutes)
 await app.register(flowRoutes)
 await app.register(recordRoutes)
 await app.register(modelRoutes)
+await app.register(reviewRoutes)
+await app.register(feynmanRoutes)
+await app.register(ledgerRoutes)
+await app.register(asrRoutes)
 
 app.get('/api/health', async () => ({
   ok: true,

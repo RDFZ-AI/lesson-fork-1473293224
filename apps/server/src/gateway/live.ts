@@ -1,6 +1,8 @@
+import sharp from 'sharp'
 import { env } from '../env'
 import { ApiError } from '../lib/errors'
 import { ERROR_LABELS } from '../types'
+import { OCR_SYSTEM_PROMPT, isDegenerateOcrText, normalizeModelText, textToOcrOutput } from '../modules/ocr-text'
 import type { ErrorLabel, OcrBlock, OcrFormula, RemovedMark, SolutionNode, VisionStep } from '../types'
 import type { OcrOutput, VisionOutput } from './mock'
 
@@ -82,35 +84,73 @@ function bboxOf(v: unknown): [number, number, number, number] | null {
   return b.every((x) => Number.isFinite(x)) ? b : null
 }
 
+/**
+ * 兼容分支：模型若直接返回带 bbox 的 JSON（如 GLM 视觉），按原契约解析；
+ * 纯文本模型（DeepSeek-OCR）返回 null，交给 textToOcrOutput。
+ */
+function structuredOcrOrNull(text: string): OcrOutput | null {
+  if (!text.includes('{') || !text.includes('}')) return null
+  try {
+    const raw = parseJsonObject(text)
+    if (!Array.isArray(raw?.stem) || !Array.isArray(raw?.formulas)) return null
+    const stem = raw.stem
+      .map((b: any, i: number) => {
+        const bbox = bboxOf(b?.bbox)
+        if (!bbox) return null
+        return { id: String(b?.id ?? `b${i + 1}`), type: 'stem' as const, text: String(b?.text ?? ''), bbox, conf: num(b?.conf, 0.5) }
+      })
+      .filter(Boolean) as OcrBlock[]
+    const formulas = raw.formulas
+      .map((f: any, i: number) => {
+        const bbox = bboxOf(f?.bbox)
+        if (!bbox) return null
+        return { id: String(f?.id ?? `f${i + 1}`), latex: String(f?.latex ?? ''), bbox, conf: num(f?.conf, 0.5) }
+      })
+      .filter(Boolean) as OcrFormula[]
+    if (!stem.length && !formulas.length) return null
+    return { stem, formulas, layout: { regions: [] }, layout_source: 'model', conf_source: 'model' }
+  } catch {
+    return null
+  }
+}
+
+/** 近乎空白的图片直接判空：OCR 模型在无内容图上会编造题干（实测） */
+async function assertNotBlank(imageBase64: string): Promise<void> {
+  const buf = Buffer.from(imageBase64, 'base64')
+  const { data, info } = await sharp(buf)
+    .greyscale()
+    .resize({ width: 400, withoutEnlargement: true })
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  let dark = 0
+  for (let i = 0; i < data.length; i++) if (data[i] < 200) dark++
+  if (dark / (info.width * info.height) < 0.0015) {
+    throw new ApiError(400, 'OCR_BLANK_IMAGE', '图片近乎空白，没有可识别的印刷体内容', '请重新拍摄：让题目占满画面、避免逆光或纯白纸张')
+  }
+}
+
 export async function liveOcr(input: {
   imageBase64: string
   mime: string
   timeoutMs: number
 }): Promise<OcrOutput> {
+  await assertNotBlank(input.imageBase64)
   const content = await postChat(
     env.siliconflow.baseUrl,
     env.siliconflow.keyOcr,
     {
       model: env.siliconflow.modelOcr,
       temperature: 0,
+      max_tokens: 2000,
       messages: [
         {
           role: 'system',
-          content:
-            '你是试卷版面与公式 OCR 引擎。识别印刷体题干、公式与版面区域，不要识别手写内容。' +
-            JSON_ONLY +
-            '若某处无法辨认，请把 conf 设为 0.3 以下并在 text 中保留你能看到的部分，禁止猜测补全。',
+          content: OCR_SYSTEM_PROMPT,
         },
         {
           role: 'user',
           content: [
-            {
-              type: 'text',
-              text:
-                '按此 schema 输出：{"stem":[{"id":"b1","type":"stem","text":"","bbox":[x,y,w,h],"conf":0.9}],' +
-                '"formulas":[{"id":"f1","latex":"","bbox":[x,y,w,h],"conf":0.9}],' +
-                '"layout":{"regions":[{"kind":"stem","bbox":[x,y,w,h]}]}}。latex 用标准 LaTeX，不要化简。',
-            },
+            { type: 'text', text: '转写图片中的印刷体文字与公式。' },
             { type: 'image_url', image_url: { url: `data:${input.mime};base64,${input.imageBase64}` } },
           ],
         },
@@ -119,39 +159,23 @@ export async function liveOcr(input: {
     input.timeoutMs,
   )
 
-  const raw = parseJsonObject(content)
-  if (!Array.isArray(raw?.stem) || !Array.isArray(raw?.formulas)) {
-    throw new ApiError(502, 'MODEL_BAD_OUTPUT', 'OCR 输出缺少 stem / formulas 数组')
+  // 兼容两种模型：直出 JSON 的按原契约解析；纯文本的交给适配层。
+  const text = normalizeModelText(content)
+  const structured = structuredOcrOrNull(text)
+  if (structured) return structured
+  if (isDegenerateOcrText(text)) {
+    throw new ApiError(
+      502,
+      'OCR_DEGENERATE',
+      'OCR 输出退化（重复符号），判定为无效识别',
+      '已自动切换视觉兜底；若持续出现，请更换 MODEL_OCR',
+    )
   }
-
-  const stem: OcrBlock[] = raw.stem
-    .map((b: any, i: number) => {
-      const bbox = bboxOf(b?.bbox)
-      if (!bbox) return null
-      return {
-        id: String(b?.id ?? `b${i + 1}`),
-        type: 'stem' as const,
-        text: String(b?.text ?? ''),
-        bbox,
-        conf: num(b?.conf, 0.5),
-      }
-    })
-    .filter(Boolean) as OcrBlock[]
-
-  const formulas: OcrFormula[] = raw.formulas
-    .map((f: any, i: number) => {
-      const bbox = bboxOf(f?.bbox)
-      if (!bbox) return null
-      return {
-        id: String(f?.id ?? `f${i + 1}`),
-        latex: String(f?.latex ?? ''),
-        bbox,
-        conf: num(f?.conf, 0.5),
-      }
-    })
-    .filter(Boolean) as OcrFormula[]
-
-  return { stem, formulas, layout: { regions: [] } }
+  const out = textToOcrOutput(text)
+  if (!out.stem.length && !out.formulas.length) {
+    throw new ApiError(502, 'OCR_EMPTY_OUTPUT', 'OCR 未识别出题干或公式')
+  }
+  return out
 }
 
 export async function liveVision(input: {
@@ -165,6 +189,7 @@ export async function liveVision(input: {
     {
       model: env.zhipu.modelGlm,
       temperature: 0,
+      max_tokens: 4000,
       messages: [
         {
           role: 'system',
@@ -329,4 +354,117 @@ export async function probeChat(
   } finally {
     clearTimeout(timer)
   }
+}
+
+/** 费曼填槽/评分：纯文本，温度 0，返回 JSON 对象 */
+export async function liveFeynman(input: {
+  prompt: string
+  payload: string
+  timeoutMs: number
+}): Promise<any> {
+  const content = await postChat(
+    env.siliconflow.baseUrl,
+    env.siliconflow.keyDeepseek,
+    {
+      model: env.siliconflow.modelFeynman,
+      temperature: 0,
+      max_tokens: 2000,
+      messages: [
+        { role: 'system', content: input.prompt },
+        { role: 'user', content: input.payload },
+      ],
+    },
+    input.timeoutMs,
+  )
+  return parseJsonObject(content)
+}
+
+/** ASR：语音转文字（recorded file, 非实时流） */
+export async function liveAsr(input: {
+  audio: Buffer
+  mime: string
+  filename: string
+  timeoutMs: number
+}): Promise<{ text: string }> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), input.timeoutMs)
+  try {
+    const form = new FormData()
+    form.append('file', new Blob([new Uint8Array(input.audio)], { type: input.mime }), input.filename)
+    form.append('model', env.siliconflow.modelAsr)
+    const res = await fetch(`${env.siliconflow.baseUrl.replace(/\/$/, '')}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.siliconflow.keyAsr}` },
+      body: form,
+      signal: ctrl.signal,
+    })
+    if (!res.ok) {
+      const text = await res.text().catch(() => '')
+      throw new ApiError(502, 'ASR_UPSTREAM_ERROR', `语音转写失败（${res.status}）`, text.slice(0, 160))
+    }
+    const data = (await res.json()) as any
+    return { text: String(data?.text ?? '') }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * OCR 兜底：PaddleOCR-VL 若不可用（非 chat 协议 / 超时），改用智谱视觉模型做同样的版面识别。
+ * 返回结果会带 fallback 标记，前端据此提示「单通道降级」，不会伪装成双通道一致。
+ */
+export async function liveOcrFallback(input: {
+  imageBase64: string
+  mime: string
+  timeoutMs: number
+}): Promise<any> {
+  const content = await postChat(
+    env.zhipu.baseUrl,
+    env.zhipu.keyGlm,
+    {
+      model: env.zhipu.modelGlm,
+      temperature: 0,
+      max_tokens: 4000,
+      messages: [
+        {
+          role: 'system',
+          content:
+            '你是试卷版面与公式 OCR 引擎。只识别印刷体题干与公式，不识别手写。只输出 JSON。' +
+            '无法辨认处把 conf 设为 0.3 以下，禁止猜测补全。',
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text:
+                '输出 {"stem":[{"id":"b1","type":"stem","text":"","bbox":[x,y,w,h],"conf":0.9}],' +
+                '"formulas":[{"id":"f1","latex":"","bbox":[x,y,w,h],"conf":0.9}],"layout":{"regions":[]}}',
+            },
+            { type: 'image_url', image_url: { url: `data:${input.mime};base64,${input.imageBase64}` } },
+          ],
+        },
+      ],
+    },
+    input.timeoutMs,
+  )
+  const raw = parseJsonObject(content)
+  const stem = Array.isArray(raw?.stem)
+    ? raw.stem
+        .map((b: any, i: number) => {
+          const bbox = bboxOf(b?.bbox)
+          return bbox ? { id: String(b?.id ?? `b${i + 1}`), type: 'stem' as const, text: String(b?.text ?? ''), bbox, conf: num(b?.conf, 0.5) } : null
+        })
+        .filter(Boolean)
+    : []
+  const formulas = Array.isArray(raw?.formulas)
+    ? raw.formulas
+        .map((f: any, i: number) => {
+          const bbox = bboxOf(f?.bbox)
+          return bbox ? { id: String(f?.id ?? `f${i + 1}`), latex: String(f?.latex ?? ''), bbox, conf: num(f?.conf, 0.5) } : null
+        })
+        .filter(Boolean)
+    : []
+  if (!stem.length && !formulas.length) throw new ApiError(502, 'OCR_FALLBACK_EMPTY', '视觉兜底也未识别出题干')
+  return { stem, formulas, layout: { regions: [] }, fallback: 'glm', layout_source: 'model', conf_source: 'model' }
 }

@@ -50,6 +50,19 @@ export interface OcrFormula {
   conf: number
 }
 
+/** §9.1 印刷体通道输出（含适配层标记） */
+export interface OcrOutput {
+  /** 非空表示 OCR 主通道不可用、走了视觉兜底 */
+  fallback?: string
+  /** 版面坐标来源：model 模型返回 / none 模型未返回（bbox 置零，不做估算） */
+  layout_source?: 'model' | 'none'
+  /** 置信度来源：model 模型返回 / none 未返回（conf 为中性占位） */
+  conf_source?: 'model' | 'none'
+  stem: OcrBlock[]
+  formulas: OcrFormula[]
+  layout: { regions: { kind: string; bbox: BBox }[] }
+}
+
 export interface VisionStep {
   idx: number
   text: string
@@ -104,6 +117,12 @@ export interface RecognizeResult {
       step: number | null
       verdict: 'correct' | 'partial' | 'wrong' | 'missing'
     }[] | null
+    /** 非空表示印刷体主通道不可用，已用视觉模型兜底 */
+    ocr_fallback?: string | null
+    /** 版面坐标来源：model 模型返回 / none 模型未返回（bbox 置零，不做估算） */
+    ocr_layout?: 'model' | 'none'
+    /** 置信度来源：model 模型返回 / none 未返回（conf 为中性占位，不代表真实置信度） */
+    ocr_conf_source?: 'model' | 'none'
   }
 }
 
@@ -144,6 +163,12 @@ export interface SolutionNode {
   formula: string
   depends_on: string[]
   common_errors: ErrorLabel[]
+  /** V4：写对什么算过这一步（判题前置，无判据不判分） */
+  pass_criteria?: string
+  /** V4：变异槽预置（费曼提问取材） */
+  mutation_candidates?: { op: string; from: string; to: string }[]
+  /** V4：反例槽预置 */
+  misconceptions?: { id: string; claim: string }[]
 }
 
 export interface StandardSolution {
@@ -196,8 +221,10 @@ export interface LocateResult {
 
 export interface NodeJudgement {
   node_id: string
-  verdict: 'correct' | 'partial' | 'missing' | 'wrong' | 'unjudged'
+  verdict: 'correct' | 'partial' | 'missing' | 'wrong' | 'unjudged' | 'no_rubric'
   evidence: string
+  /** V4：rule | verify | compare */
+  judge_mode?: string
 }
 
 export interface ErrorLocalization {

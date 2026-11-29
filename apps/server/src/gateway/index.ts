@@ -3,10 +3,10 @@ import { ApiError } from '../lib/errors'
 import { logger } from '../lib/logger'
 import { sleep } from '../lib/util'
 import type { SolutionNode } from '../types'
-import { liveOcr, liveReason, liveVision, probeChat } from './live'
+import { liveAsr, liveFeynman, liveOcr, liveOcrFallback, liveReason, liveVision, probeChat } from './live'
 import { mockOcr, mockReasonSolution, mockVision, sampleOf, type OcrOutput, type VisionOutput } from './mock'
 
-export type Role = 'ocr' | 'vision' | 'reason'
+export type Role = 'ocr' | 'vision' | 'reason' | 'feynman' | 'asr'
 
 export interface CallTrace {
   role: string
@@ -19,6 +19,13 @@ export interface CallInput {
   mime?: string
   sampleId?: string | null
   stemText?: string
+  /** feynman：系统提示词与结构化 payload（模型只填槽/评分，不写问句） */
+  prompt?: string
+  payload?: string
+  /** asr：录好的音频（非实时流） */
+  audio?: Buffer
+  audioMime?: string
+  filename?: string
   /** 真题/考试原卷标记：命中则拒绝送往生成式模型（§4 硬口径） */
   isExamQuestion?: boolean
 }
@@ -74,7 +81,11 @@ export async function call<T>(role: Role, input: CallInput, trace: CallTrace[] =
         ? env.siliconflow.modelOcr
         : role === 'vision'
           ? env.zhipu.modelGlm
-          : env.siliconflow.modelDeepseek
+          : role === 'feynman'
+            ? env.siliconflow.modelFeynman
+            : role === 'asr'
+              ? env.siliconflow.modelAsr
+              : env.siliconflow.modelDeepseek
 
   try {
     if (effectiveMode === 'mock') {
@@ -90,6 +101,21 @@ export async function call<T>(role: Role, input: CallInput, trace: CallTrace[] =
         if (!s) throw new ApiError(400, 'MOCK_SAMPLE_REQUIRED', '当前为演示模式，未绑定样本', '从右侧选一张演示样本，或在 .env 配置三把模型密钥后重启服务')
         return mockVision(s) as unknown as T
       }
+      if (role === 'feynman') {
+        // 演示模式没有评分模型：返回中性分并明确标注，不伪装成真实判定
+        return {
+          concept: 0.5,
+          condition: 0.5,
+          causality: 0.5,
+          completeness: 0.5,
+          gap: '演示模式：未接入评分模型，本次不构成真实判定',
+          jargon: [],
+          mock: true,
+        } as unknown as T
+      }
+      if (role === 'asr') {
+        return { text: '（演示模式）这段录音没有被真实转写，请配置 SILICONFLOW_KEY_ASR 后重试', mock: true } as unknown as T
+      }
       const s = sampleOf(input.sampleId)
       if (!s) throw new ApiError(400, 'MOCK_SAMPLE_REQUIRED', '当前为演示模式，未绑定样本', '从右侧选一张演示样本，或在 .env 配置三把模型密钥后重启服务')
       const r = mockReasonSolution(s.sample_id)
@@ -102,16 +128,54 @@ export async function call<T>(role: Role, input: CallInput, trace: CallTrace[] =
 
     if (role === 'ocr') {
       if (!input.imageBase64 || !input.mime) throw new ApiError(400, 'MISSING_IMAGE', '缺少图片数据')
-      return (await withRetry(
-        () => liveOcr({ imageBase64: input.imageBase64!, mime: input.mime!, timeoutMs: env.llmTimeoutSec * 1000 }),
-        'ocr',
-      )) as unknown as T
+      try {
+        return (await withRetry(
+          () => liveOcr({ imageBase64: input.imageBase64!, mime: input.mime!, timeoutMs: env.ocrTimeoutSec * 1000 }),
+          'ocr',
+        )) as unknown as T
+      } catch (e) {
+        // 空白图属「无内容」而非「通道故障」：不触发视觉兜底，避免另一个模型继续编造
+        if ((e as ApiError)?.code === 'OCR_BLANK_IMAGE') throw e
+        // OCR 主通道不可用 → 视觉模型兜底，并在结果里标 fallback（§8.3 不确定即标注）
+        logger.warn({ code: (e as ApiError).code, role: 'ocr' }, 'OCR 主通道失败，切换视觉兜底')
+        return (await liveOcrFallback({
+          imageBase64: input.imageBase64!,
+          mime: input.mime!,
+          timeoutMs: env.llmTimeoutSec * 1000,
+        })) as unknown as T
+      }
     }
     if (role === 'vision') {
       if (!input.imageBase64 || !input.mime) throw new ApiError(400, 'MISSING_IMAGE', '缺少图片数据')
       return (await withRetry(
         () => liveVision({ imageBase64: input.imageBase64!, mime: input.mime!, timeoutMs: env.llmTimeoutSec * 1000 }),
         'vision',
+      )) as unknown as T
+    }
+    if (role === 'feynman') {
+      if (!input.prompt || !input.payload) throw new ApiError(400, 'MISSING_PROMPT', '缺少费曼评分参数')
+      return (await withRetry(
+        () => liveFeynman({ prompt: input.prompt!, payload: input.payload!, timeoutMs: env.llmTimeoutSec * 1000 }),
+        'feynman',
+      )) as unknown as T
+    }
+    if (role === 'asr') {
+      if (!input.audio) throw new ApiError(400, 'MISSING_AUDIO', '缺少音频数据')
+      return (await withRetry(
+        () =>
+          liveAsr({
+            audio: input.audio!,
+            mime: input.audioMime ?? 'audio/webm',
+            filename: input.filename ?? 'answer.webm',
+            timeoutMs: env.llmTimeoutSec * 1000,
+          }),
+        'asr',
+      )) as unknown as T
+    }
+    if (input.prompt && input.payload) {
+      return (await withRetry(
+        () => liveFeynman({ prompt: input.prompt!, payload: input.payload!, timeoutMs: env.llmTimeoutSec * 1000 }),
+        'reason-json',
       )) as unknown as T
     }
     if (!input.stemText) throw new ApiError(400, 'MISSING_STEM', '缺少题干文本')
@@ -135,6 +199,8 @@ export function gatewayMode() {
       ocr: effectiveMode === 'mock' ? 'mock:ocr' : env.siliconflow.modelOcr,
       vision: effectiveMode === 'mock' ? 'mock:vision' : env.zhipu.modelGlm,
       reason: effectiveMode === 'mock' ? 'mock:reason' : env.siliconflow.modelDeepseek,
+      feynman: effectiveMode === 'mock' ? 'mock:feynman' : env.siliconflow.modelFeynman,
+      asr: effectiveMode === 'mock' ? 'mock:asr' : env.siliconflow.modelAsr,
     },
   }
 }
@@ -146,7 +212,7 @@ export interface ProviderHealth {
   label: string
   model: string
   configured: boolean
-  status: 'ok' | 'unconfigured' | 'failed' | 'mock'
+  status: 'ok' | 'unconfigured' | 'failed' | 'mock' | 'unverified'
   latency_ms?: number
   error?: string
 }
@@ -183,6 +249,20 @@ export async function healthCheck(): Promise<{
       key: env.siliconflow.keyDeepseek,
       model: env.siliconflow.modelDeepseek,
     },
+    {
+      role: 'feynman',
+      label: '硅基流动 · 费曼评分',
+      baseUrl: env.siliconflow.baseUrl,
+      key: env.siliconflow.keyDeepseek,
+      model: env.siliconflow.modelFeynman,
+    },
+    {
+      role: 'asr',
+      label: '硅基流动 · 语音转写',
+      baseUrl: env.siliconflow.baseUrl,
+      key: env.siliconflow.keyAsr,
+      model: env.siliconflow.modelAsr,
+    },
   ]
 
   const providers: ProviderHealth[] = await Promise.all(
@@ -199,6 +279,10 @@ export async function healthCheck(): Promise<{
           status: 'mock' as const,
           error: 'PROVIDER_MODE=mock，已配置但未启用',
         }
+      }
+      if (d.role === 'asr') {
+        // ASR 不是 chat 模型，无法用 chat/completions 探活；只校验密钥存在，真实转写在提交音频时验证
+        return { role: d.role, label: d.label, model: d.model, configured: true, status: 'unverified' as const, error: '仅校验密钥存在，未发送音频' }
       }
       const r = await probeChat(d.baseUrl, d.key, d.model)
       return {

@@ -21,20 +21,31 @@ export const env = {
   jwtSecret: str(process.env.JWT_SECRET) || 'dev-only-insecure-secret-please-change',
   providerMode: (str(process.env.PROVIDER_MODE, 'auto') || 'auto') as 'auto' | 'mock' | 'live',
   llmTimeoutSec: Number(str(process.env.LLM_TIMEOUT_SEC, '120')) || 120,
+  // 印刷体通道优先快速失败：模型不兼容时尽快切到视觉兜底，而不是让学生等 120 秒
+  ocrTimeoutSec: Number(str(process.env.OCR_TIMEOUT_SEC, '25')) || 25,
   modelExamPolicy: str(process.env.MODEL_EXAM_POLICY, 'block'),
 
   siliconflow: {
     baseUrl: str(process.env.SILICONFLOW_BASE_URL, 'https://api.siliconflow.cn/v1'),
     keyOcr: str(process.env.SILICONFLOW_KEY_OCR),
     keyDeepseek: str(process.env.SILICONFLOW_KEY_DEEPSEEK),
-    modelOcr: str(process.env.MODEL_OCR, 'PaddlePaddle/PaddleOCR-VL-1.5'),
+    keyAsr: str(process.env.SILICONFLOW_KEY_ASR),
+    modelOcr: str(process.env.MODEL_OCR, 'deepseek-ai/DeepSeek-OCR'),
     modelDeepseek: str(process.env.MODEL_DEEPSEEK, 'deepseek-ai/DeepSeek-V4.1-Flash'),
+    modelAsr: str(process.env.MODEL_ASR, 'XingChenAGI/XingChenASR-V3.2-Ultra'),
+    modelFeynman: str(
+      process.env.MODEL_FEYNMAN,
+      str(process.env.MODEL_DEEPSEEK, 'deepseek-ai/DeepSeek-V4.1-Flash'),
+    ),
   },
   zhipu: {
     baseUrl: str(process.env.ZHIPU_BASE_URL, 'https://open.bigmodel.cn/api/paas/v4'),
     keyGlm: str(process.env.ZHIPU_KEY_GLM),
     modelGlm: str(process.env.MODEL_GLM, 'GLM-5.3-Flash'),
   },
+  feynmanTemplateVersion: str(process.env.FEYNMAN_TEMPLATE_VERSION, 'feynman-tpl-2.0.0'),
+  pdfTemplateVersion: 'tpl-1.0.0',
+  pdfRenderVersion: 'pdf-render-1.0.0',
 }
 
 /** 三把密钥齐备才算 live 可用；否则自动降级为 mock，并在 UI 明示（不允许静默伪装真实识别） */
@@ -46,7 +57,7 @@ export const effectiveMode: 'mock' | 'live' =
   env.providerMode === 'auto' ? (liveReady ? 'live' : 'mock') : env.providerMode
 
 export function ensureDirs() {
-  for (const d of ['', 'uploads', 'tasks', 'samples']) {
+  for (const d of ['', 'uploads', 'tasks', 'samples', 'pdf', 'audio', 'batches']) {
     fs.mkdirSync(path.join(env.dataDir, d), { recursive: true })
   }
 }

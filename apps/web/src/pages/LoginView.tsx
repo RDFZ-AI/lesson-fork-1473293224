@@ -148,7 +148,7 @@ export function LoginView({ onAuthed }: { onAuthed: (u: PublicUser) => void }) {
           </li>
           <li>
             <b>② 双通道识别</b>
-            <span>PaddleOCR-VL 读印刷题干与公式，GLM-5.3-Flash 读手写过程</span>
+            <span>DeepSeek-OCR 转写版面文字，GLM-5.3-Flash 读手写过程</span>
           </li>
           <li>
             <b>②b 回显确认</b>

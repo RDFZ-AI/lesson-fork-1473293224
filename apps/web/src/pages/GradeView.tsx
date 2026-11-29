@@ -5,7 +5,7 @@ import { Tex } from '../components/Tex'
 import { Badge, Banner, ConfidenceMeter, PanelHead, Spinner } from '../components/ui'
 import type { GradeResult } from '../lib/types'
 
-export function GradeView({ flow }: { flow: FlowApi }) {
+export function GradeView({ flow, onFeynman, onRedo }: { flow: FlowApi; onFeynman?: (id: string) => void; onRedo?: (id: string) => void }) {
   const { state } = flow
   const grade = state.grade as GradeResult
   const locate = state.locate
@@ -193,7 +193,7 @@ export function GradeView({ flow }: { flow: FlowApi }) {
 
             {el.followup_seeds.length > 0 && (
               <div style={{ marginTop: 12 }}>
-                <div className="field-label">待追问点（后续费曼环节使用）</div>
+                <div className="field-label">原始素材（非最终问句；⑥ 会用模板重新渲染）</div>
                 <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--ink-2)' }}>
                   {el.followup_seeds.map((q, i) => (
                     <li key={i}>{q}</li>
@@ -254,24 +254,28 @@ export function GradeView({ flow }: { flow: FlowApi }) {
 
           <section className="panel" style={{ background: 'var(--paper-2)' }}>
             <div className="panel-head" style={{ marginBottom: 10 }}>
-              <h2 style={{ fontSize: 15 }}>后续迭代（本轮未开放）</h2>
+              <h2 style={{ fontSize: 15 }}>接下来做什么</h2>
             </div>
             <div className="next-steps">
-              <button className="btn" disabled title="⑤ 艾宾浩斯调度">
-                加入复习计划
+              <button
+                className="btn btn-primary"
+                title="⑥ 费曼两轮：同学提问 + 同一点重讲"
+                onClick={() => onFeynman?.(grade.task_id)}
+              >
+                讲给同学听
               </button>
-              <button className="btn" disabled title="⑥ 费曼追问">
-                开始费曼追问
+              <button className="btn" title="⑤ 复做后按节点判题" onClick={() => onRedo?.(grade.task_id)}>
+                现在复做一遍
               </button>
-              <button className="btn" disabled title="⑦ PDF 归档">
+              <button className="btn" disabled title="⑦ PDF 归档（下一阶段）">
                 导出 PDF
               </button>
-              <button className="btn" disabled title="同类题推荐">
+              <button className="btn" disabled title="同类题推荐（下一阶段）">
                 推荐同类题
               </button>
             </div>
             <div className="hint" style={{ marginTop: 8 }}>
-              这些入口已按范围要求置灰，功能在后续迭代实现。
+              本题已自动加入艾宾浩斯队列（次日首次复习）。先复做，再讲给同学听，掌握态以第 2 轮重讲为准。
             </div>
           </section>
         </div>

@@ -3,11 +3,12 @@ import { api, type ModelsHealth, type PublicUser } from '../lib/api'
 import { Modal } from './Modal'
 import { Badge, Banner, Spinner } from './ui'
 
-const STATUS_TEXT: Record<string, { tone: 'ok' | 'warn' | 'err' | 'neutral'; text: string }> = {
+const STATUS_TEXT: Record<string, { tone: 'ok' | 'warn' | 'err' | 'neutral' | 'info'; text: string }> = {
   ok: { tone: 'ok', text: '连通' },
   unconfigured: { tone: 'neutral', text: '未配置密钥' },
   failed: { tone: 'err', text: '连接失败' },
   mock: { tone: 'warn', text: '已配置但处于演示模式' },
+  unverified: { tone: 'info', text: '已配置（未发音频）' },
 }
 
 export function SettingsPanel({

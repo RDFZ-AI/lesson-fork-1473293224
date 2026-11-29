@@ -10,6 +10,7 @@ import { newId, nowIso } from '../lib/util'
 import { phashDistance, repo } from '../store/db'
 import type { ImageRec, RecognitionRec } from '../store/db'
 import { call, type CallTrace, type OcrOutput, type VisionOutput } from '../gateway'
+import { logger } from '../lib/logger'
 import { applyDiffToSteps, avgConf, buildDiff } from '../merge/diff'
 import { publicTask, startTask } from '../tasks'
 import { locateQuestion } from '../locate/service'
@@ -93,7 +94,12 @@ export default async function flowRoutes(app: FastifyInstance) {
       width = dim.width ?? 0
       height = dim.height ?? 0
     } catch {
-      // 尺寸解析失败不阻塞上传，前端已有本地尺寸
+      // 解析失败在下方按声明格式统一判定
+    }
+    // 常见图片格式必须能解析出尺寸；否则是「文本改名 .png」这类伪装文件，直接拒绝
+    const STRICT_IMAGE_MIME = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp']
+    if (STRICT_IMAGE_MIME.includes(file.mimetype) && (!width || !height)) {
+      throw err.badRequest('文件内容不是有效图片', 'BAD_IMAGE')
     }
 
     const image_id = newId('img')
@@ -167,11 +173,19 @@ export default async function flowRoutes(app: FastifyInstance) {
       const imageBase64 = buf.toString('base64')
 
       ctx.setStage('版面切分', 12)
-      const ocr = await call<OcrOutput>(
-        'ocr',
-        { imageBase64, mime: img.mime, sampleId: img.sample_id, isExamQuestion: img.is_exam_question },
-        trace,
-      )
+      let ocr: OcrOutput
+      try {
+        ocr = await call<OcrOutput>(
+          'ocr',
+          { imageBase64, mime: img.mime, sampleId: img.sample_id, isExamQuestion: img.is_exam_question },
+          trace,
+        )
+      } catch (e) {
+        // 印刷体通道整体不可用也不能让整车失败：降级为空通道 + 明确标注，手写识别继续
+        const code = (e as any)?.code
+        logger.warn({ task: ctx.task_id, code }, 'ocr channel unavailable')
+        ocr = { stem: [], formulas: [], layout: { regions: [] }, fallback: code === 'OCR_BLANK_IMAGE' ? 'blank' : 'unavailable' }
+      }
 
       ctx.setStage('手写识别与切片', 52)
       const vision = await call<VisionOutput>(
@@ -186,6 +200,11 @@ export default async function flowRoutes(app: FastifyInstance) {
 
       const visionAvg = avgConf(steps.map((s) => s.conf))
       const warnings: string[] = []
+      if (ocr.fallback === 'glm') warnings.push('印刷体通道不可用，已用视觉模型兜底（单通道降级），题干与公式请重点核对')
+      if (ocr.fallback === 'unavailable') warnings.push('印刷体通道不可用，本次没有识别题干：请对照原图人工补录，或稍后重试')
+      if (ocr.fallback === 'blank') warnings.push('图片近乎空白，未做印刷体识别：请重新拍摄，让题目占满画面')
+      if (ocr.layout_source === 'none') warnings.push('印刷体通道未返回版面坐标，框选与双通道互校已降级为仅手写通道')
+      if (ocr.conf_source === 'none') warnings.push('印刷体通道未返回逐块置信度，ocr_conf_avg 仅为占位值，不代表真实置信度')
       if (!img.sample_id && trace[0]?.model.startsWith('mock')) {
         warnings.push('该图片未绑定演示样本，当前演示模式下无法产生识别结果')
       }
@@ -205,7 +224,10 @@ export default async function flowRoutes(app: FastifyInstance) {
           low_confidence: visionAvg < 0.7 || steps.some((s) => s.conf < 0.6),
           warnings,
           model_trace: trace,
-          oracle: img.sample_id ? SAMPLE_ORACLE[img.sample_id] ?? null : null,
+          ocr_fallback: ocr.fallback ?? null,
+          ocr_layout: ocr.layout_source ?? 'model',
+          ocr_conf_source: ocr.conf_source ?? 'model',
+          oracle: img.sample_id && trace[0]?.model.startsWith('mock') ? SAMPLE_ORACLE[img.sample_id] ?? null : null,
         },
       }
 
@@ -382,6 +404,8 @@ export default async function flowRoutes(app: FastifyInstance) {
         },
         (located.stem ?? '').slice(0, 90),
       )
+      // V4：批改落库即进入艾宾浩斯队列（次日首次复习）
+      repo.ensureSchedule(ctx.task_id, user.user_id, located.question_id)
     })
 
     return { task_id: task.task_id }
