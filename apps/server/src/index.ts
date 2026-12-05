@@ -4,7 +4,7 @@ import Fastify from 'fastify'
 import cors from '@fastify/cors'
 import multipart from '@fastify/multipart'
 import fastifyStatic from '@fastify/static'
-import { APP_ROOT, PUBLIC_SAMPLE_DIR, effectiveMode, env, ensureDirs } from './env'
+import { APP_ROOT, PUBLIC_SAMPLE_DIR, SERVER_ROOT, effectiveMode, env, ensureDirs } from './env'
 import { logger } from './lib/logger'
 import { ApiError } from './lib/errors'
 import { repo } from './store/db'
@@ -40,7 +40,8 @@ await app.register(fastifyStatic, {
 })
 
 // 构建后的前端（npm run build 之后可直接用 BFF 单进程跑通）
-const webDist = path.join(APP_ROOT, 'apps/web/dist')
+const standaloneWeb = path.join(SERVER_ROOT, 'public')
+const webDist = fs.existsSync(path.join(standaloneWeb, 'index.html')) ? standaloneWeb : path.join(APP_ROOT, 'apps/web/dist')
 if (fs.existsSync(webDist)) {
   await app.register(fastifyStatic, {
     root: webDist,

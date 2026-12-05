@@ -9,12 +9,12 @@
     "apps/web"
   ],
   "scripts": {
-    "dev": "concurrently -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
-    "dev:server": "npm run dev -w apps/server",
-    "dev:web": "npm run dev -w apps/web",
-    "build": "npm run typecheck -w apps/server && npm run build -w apps/web",
-    "typecheck": "npm run typecheck -w apps/server",
-    "start": "npm run start -w apps/server",
+    "dev": "concurrently -n server,web -c cyan,magenta \"pnpm dev:server\" \"pnpm dev:web\"",
+    "dev:server": "pnpm --filter @cuoti/server dev",
+    "dev:web": "pnpm --filter @cuoti/web dev",
+    "build": "pnpm --filter @cuoti/web build && pnpm --filter @cuoti/server build && node scripts/build-release.mjs",
+    "typecheck": "pnpm --filter @cuoti/server typecheck",
+    "start": "pnpm --filter @cuoti/server start",
     "samples": "tsx scripts/gen-samples.ts",
     "check:secrets": "node scripts/check-secrets.mjs",
     "test:e2e": "tsx scripts/e2e.ts",
@@ -46,5 +46,6 @@
     "Fastify",
     "SQLite",
     "education"
-  ]
+  ],
+  "packageManager": "pnpm@9.15.4"
 }

@@ -3,9 +3,11 @@ import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import dotenv from 'dotenv'
 
-const here = path.dirname(fileURLToPath(import.meta.url)) // apps/server/src
-export const APP_ROOT = path.resolve(here, '../../..') // app/
-export const SERVER_ROOT = path.resolve(here, '..') // apps/server
+const here = path.dirname(fileURLToPath(import.meta.url))
+const compiled = path.basename(here) === 'dist' && fs.existsSync(path.join(here, '..', 'package.json'))
+export const SERVER_ROOT = path.resolve(here, '..')
+// 源码态：apps/server/src → 仓库根；编译态：build/server/dist → build/server
+export const APP_ROOT = compiled ? SERVER_ROOT : path.resolve(here, '../../..')
 
 // 密钥只从服务端 .env / 环境变量读取，禁止出现在前端与日志（§2.2 / §10.1）
 dotenv.config({ path: path.join(APP_ROOT, '.env') })

@@ -11,19 +11,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+          cache: pnpm
 
       - name: 安装依赖（严格按锁文件）
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: 类型检查
-        run: npm run typecheck
+        run: pnpm run typecheck
 
-      - name: 构建
-        run: npm run build
+      - name: 构建（前端 + 独立后台）
+        run: pnpm run build
 
       - name: 密钥扫描
-        run: npm run check:secrets
+        run: pnpm run check:secrets
