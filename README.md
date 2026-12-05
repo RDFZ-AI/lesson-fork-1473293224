@@ -78,7 +78,7 @@ F3 的多页连续拍摄需要 ⑭ 批量导入承载；在 ⑭ 落地前，取�
 |---|---|
 | 前端 | React 18 + Vite 5 + TypeScript，KaTeX 渲染公式 |
 | 后端 | Fastify 4（BFF + 静态托管），TypeScript |
-| 存储 | SQLite（better-sqlite3，WAL），图片落本地目录 |
+| 存储 | JSON 文件（全量内存 + 临时文件原子改名），图片落本地目录 |
 | 模型 | 硅基流动（DeepSeek-OCR / DeepSeek / ASR）+ 智谱（GLM-5.3-Flash） |
 | 判题 | SymPy 符号等价判定（可选依赖），失败降级 LLM |
 | 测试 | tsx 脚本 + puppeteer-core（复用系统 Edge/Chrome） |
@@ -90,9 +90,9 @@ F3 的多页连续拍摄需要 ⑭ 批量导入承载；在 ⑭ 落地前，取�
 ```bash
 git clone git@github.com:john-BJ/-.git cuoti-feynman
 cd cuoti-feynman
-npm ci                 # 严格按锁文件安装
+ppnpm install --frozen-lockfile                 # 严格按锁文件安装
 cp .env.example .env   # 不填密钥则自动进入演示模式
-npm run dev            # 前端 5173 + BFF 8790
+pnpm run dev            # 前端 5173 + BFF 8790
 ```
 
 打开 <http://localhost:5173>，使用演示账号：
@@ -104,9 +104,32 @@ demo@cuoti.local / demo1234
 生产模式（单进程同时托管 API 与前端）：
 
 ```bash
-npm run build
-npm start              # http://127.0.0.1:8790
+pnpm run build
+pnpm start              # http://127.0.0.1:8790
 ```
+
+### 独立后台包
+
+一次 `pnpm run build` 产出：
+
+- `apps/web/dist`：前端静态产物
+- `build/server/`：独立后台（`dist/` + 运行时 `package.json` + `public/`，含样本与全部静态资源）
+
+```bash
+cd build/server
+pnpm install --prod
+node dist/index.js        # 只读运行时依赖，不依赖源码树
+```
+
+子目录部署：`BASE_PATH=/v4 pnpm run build`，启动时同样设置 `BASE_PATH`；Nginx 参考 `nginx/routes.conf`。
+
+### SQLite → JSON 导出（一次性）
+
+```bash
+node scripts/export-sqlite-to-json.mjs --db data/app.db --out data/db.json
+```
+
+只读源库，不改动 `app.db`；已存在目标需加 `--force`。工具不随独立包发布。
 
 ### 接入真实模型
 
@@ -175,6 +198,8 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `PORT` / `HOST` | `8790` / `127.0.0.1` | 服务监听地址 |
+| `HOSTNAME` | 空 | `HOST` 的别名；仅当值为可绑定地址（`0.0.0.0` 等）时优先，容器默认主机名不参与 |
+| `BASE_PATH` | `/` | 部署基址；同时驱动 Vite base、API 前缀、静态资源与 PWA scope |
 | `DATA_DIR` | `data` | SQLite、上传原图、任务快照 |
 | `JWT_SECRET` | 空 | 生产必须设置 |
 | `PROVIDER_MODE` | `auto` | `auto` / `mock` / `live` |
@@ -187,24 +212,24 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 | `MODEL_EXAM_POLICY` | `block` | 真题不送生成式模型 |
 | `FEYNMAN_TEMPLATE_VERSION` | `feynman-tpl-2.0.0` | 与问句一起落库 |
 
-完整模板见 [`.env.example`](.env.example)。密钥只从服务端读取，`npm run check:secrets` 会扫描构建产物。
+完整模板见 [`.env.example`](.env.example)。密钥只从服务端读取，`pnpm run check:secrets` 会扫描构建产物。
 
 ## 测试与校验
 
 ```bash
-npm run typecheck      # TypeScript
-npm run build          # 服务端类型检查 + 前端构建
-npm run check:secrets  # 扫描构建产物中的密钥与上游域名
+pnpm run typecheck      # TypeScript
+pnpm run build          # 服务端类型检查 + 前端构建
+pnpm run check:secrets  # 扫描构建产物中的密钥与上游域名
 
-npm run test:e2e       # ①→④ 主链路，8 条样本（需先启动服务）
-npm run test:users     # 多用户隔离
-npm run test:ui        # 1440 / 375 两档 UI 走查
-npm run test:errors    # 异常态
-npm run test:v4        # 台账 + 费曼两轮
-npm run test:ocr       # OCR 准确率、耗时、退化率与异常态
+pnpm run test:e2e       # ①→④ 主链路，8 条样本（需先启动服务）
+pnpm run test:users     # 多用户隔离
+pnpm run test:ui        # 1440 / 375 两档 UI 走查
+pnpm run test:errors    # 异常态
+pnpm run test:v4        # 台账 + 费曼两轮
+pnpm run test:ocr       # OCR 准确率、耗时、退化率与异常态
 ```
 
-CI（GitHub Actions）在每次 push / PR 时执行 `npm ci → typecheck → build → check:secrets`；需要模型密钥的用例不在 CI 中运行。
+CI（GitHub Actions）在每次 push / PR 时执行 `ppnpm install --frozen-lockfile → typecheck → build → check:secrets`；需要模型密钥的用例不在 CI 中运行。
 
 ## 已知限制
 
