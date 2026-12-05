@@ -7,50 +7,50 @@
 
 1. **一题一对象**：每个题目是一个 JSON 对象；批量交付为 JSON 数组，UTF-8 无 BOM。
 2. **只写内容，不写运行态**：`review_status`、`created_at`、`updated_at` 允许填写，但导入后由系统接管；学生个人的错题原因、掌握态**不属于题库**。
-3. **真题必须标记**：`is_exam_question=true` 的题目不会送往生成式模型（产品硬口径），生成时不得猜测或补全。
+3. **真题必须标记**：生成时不得猜测或补全。
 
 ## 1. 顶层字段
 
-| 字段 | 含义 | 类型 | 必填 | 格式 / 取值范围 | 示例 |
-|---|---|---|---|---|---|
-| `schema_version` | 规范版本 | string | 是 | 固定 `"1.0"` | `"1.0"` |
-| `question_id` | 题目编号，全局唯一 | string | 是 | `^[A-Z]{2,6}-[A-Z0-9]{2,8}-\d{3}$`，全大写 | `"M-TOP-001"` |
-| `subject` | 学科 | string | 是 | 枚举：`math`（当前系统仅支持）；`physics`/`chemistry`/`biology` 为预留 | `"math"` |
-| `topic` | 专题 | string | 是 | 小写 kebab-case；当前系统：`exponential`、`logarithm` | `"logarithm"` |
-| `chapter` | 教材章节 | string | 是 | 与教材目录一致，中文，2–40 字 | `"第四章 指数函数与对数函数"` |
-| `knowledge_points` | 知识点 | array | 是 | 1–5 个字符串；用教材节点名，不用自造简称 | `["对数运算", "换底公式"]` |
-| `question_type` | 题型 | string | 是 | 枚举见 §4.1 | `"solution"` |
-| `stem` | 题干（富文本） | string | 是 | Markdown + LaTeX；行内 `$...$`，独立公式 `$$...$$`；10–800 字 | `"（题干文本，公式写作 $x^{2}$）"` |
-| `stem_plain` | 题干纯文本 | string | 是 | 不含 Markdown/`$`；上标 `^{}`、下标 `_{}`；用于试卷图渲染 | `"（题干纯文本，x^{2}）"` |
-| `options` | 选项列表 | array | 条件必填 | 选择题必填（2–8 项）；非选择题为 `[]` | 见 §2 |
-| `answer` | 正确答案 | string | 是 | LaTeX 或纯文本；多选按字母升序拼接；多空用 `；` 分隔 | `"A"` / `"AC"` / `"$x=1$；$x=2$"` |
-| `analysis` | 解析（给人看） | string | 是 | Markdown + LaTeX；30–1200 字；须与 `answer` 一致 | `"（解析文本，含关键步骤与结论）"` |
-| `error_labels` | 该题常见错因 | array | 是 | 七选一标签的子集，1–3 个；枚举见 §4.2 | `["formula_misuse"]` |
-| `difficulty` | 难度 | integer | 是 | `1` 易 / `2` 中 / `3` 难 | `2` |
-| `tags` | 标签 | array | 是 | 0–8 个；小写 kebab-case；不含空格与中文标点 | `["logarithm", "domain"]` |
-| `source` | 来源 | object | 是 | 见 §3.1；禁止空壳 | 见 §3.1 |
-| `is_exam_question` | 是否真题/考试原卷 | boolean | 是 | `true` 时不送生成式模型 | `false` |
-| `standard_solution` | 结构化标准解 | object | 是 | 见 §3.2；判题依赖，不可缺 | 见 §3.2 |
-| `full_derivation` | 完整推导 | array | 是 | 3–12 段；每段 `{text, latex}` | 见 §3.3 |
-| `review_status` | 默认复习状态 | string | 否 | 枚举见 §4.3；导入后由系统维护，生成时固定 `new` | `"new"` |
-| `created_at` | 创建时间 | string | 是 | ISO 8601 带时区，`YYYY-MM-DDTHH:mm:ss+08:00` | `"2026-12-05T10:00:00+08:00"` |
-| `updated_at` | 更新时间 | string | 是 | 同上；`>= created_at` | `"2026-12-05T10:00:00+08:00"` |
+| 字段                  | 含义        | 类型      | 必填   | 格式 / 取值范围                                              | 示例                               |
+| ------------------- | --------- | ------- | ---- | ------------------------------------------------------ | -------------------------------- |
+| `schema_version`    | 规范版本      | string  | 是    | 固定 `"1.0"`                                             | `"1.0"`                          |
+| `question_id`       | 题目编号，全局唯一 | string  | 是    | `^[A-Z]{2,6}-[A-Z0-9]{2,8}-\d{3}$`，全大写                 | `"M-TOP-001"`                    |
+| `subject`           | 学科        | string  | 是    | 枚举：`math`（当前系统仅支持）；`physics`/`chemistry`/`biology` 为预留 | `"math"`                         |
+| `topic`             | 专题        | string  | 是    | 小写 kebab-case；当前系统：`exponential`、`logarithm`           | `"logarithm"`                    |
+| `chapter`           | 教材章节      | string  | 是    | 与教材目录一致，中文，2–40 字                                      | `"第四章 指数函数与对数函数"`                |
+| `knowledge_points`  | 知识点       | array   | 是    | 1–5 个字符串；用教材节点名，不用自造简称                                 | `["对数运算", "换底公式"]`               |
+| `question_type`     | 题型        | string  | 是    | 枚举见 §4.1                                               | `"solution"`                     |
+| `stem`              | 题干（富文本）   | string  | 是    | Markdown + LaTeX；行内 `$...$`，独立公式 `$$...$$`；10–800 字    | `"（题干文本，公式写作 $x^{2}$）"`          |
+| `stem_plain`        | 题干纯文本     | string  | 是    | 不含 Markdown/`$`；上标 `^{}`、下标 `_{}`；用于试卷图渲染              | `"（题干纯文本，x^{2}）"`                |
+| `options`           | 选项列表      | array   | 条件必填 | 选择题必填（2–8 项）；非选择题为 `[]`                                | 见 §2                             |
+| `answer`            | 正确答案      | string  | 是    | LaTeX 或纯文本；多选按字母升序拼接；多空用 `；` 分隔                        | `"A"` / `"AC"` / `"$x=1$；$x=2$"` |
+| `analysis`          | 解析（给人看）   | string  | 是    | Markdown + LaTeX；30–1200 字；须与 `answer` 一致              | `"（解析文本，含关键步骤与结论）"`              |
+| `error_labels`      | 该题常见错因    | array   | 是    | 七选一标签的子集，1–3 个；枚举见 §4.2                                | `["formula_misuse"]`             |
+| `difficulty`        | 难度        | integer | 是    | `1` 易 / `2` 中 / `3` 难                                  | `2`                              |
+| `tags`              | 标签        | array   | 是    | 0–8 个；小写 kebab-case；不含空格与中文标点                          | `["logarithm", "domain"]`        |
+| `source`            | 来源        | object  | 是    | 见 §3.1；禁止空壳                                            | 见 §3.1                           |
+| `is_exam_question`  | 是否真题/考试原卷 | boolean | 是    | `true` 时不送生成式模型                                        | `false`                          |
+| `standard_solution` | 结构化标准解    | object  | 是    | 见 §3.2；判题依赖，不可缺                                        | 见 §3.2                           |
+| `full_derivation`   | 完整推导      | array   | 是    | 3–12 段；每段 `{text, latex}`                              | 见 §3.3                           |
+| `review_status`     | 默认复习状态    | string  | 否    | 枚举见 §4.3；导入后由系统维护，生成时固定 `new`                          | `"new"`                          |
+| `created_at`        | 创建时间      | string  | 是    | ISO 8601 带时区，`YYYY-MM-DDTHH:mm:ss+08:00`               | `"2026-12-05T10:00:00+08:00"`    |
+| `updated_at`        | 更新时间      | string  | 是    | 同上；`>= created_at`                                     | `"2026-12-05T10:00:00+08:00"`    |
 
 ### 字段归属（避免把运行态写进题库）
 
-| 字段 | 归属 | 说明 |
-|---|---|---|
-| `question_id` … `full_derivation` | 题库（内容） | 由内容生成方填写 |
-| `review_status` | 运行态 | 导入后由复习调度维护，生成方只填 `new` |
-| `created_at` / `updated_at` | 元数据 | 生成方填生成时间，导入时可被系统覆盖 |
-| 学生实际错因、掌握度、复习次数 | 运行态 | **不在题库中**，由批改与复习记录产生 |
+| 字段                                | 归属     | 说明                     |
+| --------------------------------- | ------ | ---------------------- |
+| `question_id` … `full_derivation` | 题库（内容） | 由内容生成方填写               |
+| `review_status`                   | 运行态    | 导入后由复习调度维护，生成方只填 `new` |
+| `created_at` / `updated_at`       | 元数据    | 生成方填生成时间，导入时可被系统覆盖     |
+| 学生实际错因、掌握度、复习次数                   | 运行态    | **不在题库中**，由批改与复习记录产生   |
 
 ## 2. 选项对象（`options[]`）
 
-| 字段 | 含义 | 类型 | 必填 | 格式 / 取值 | 示例 |
-|---|---|---|---|---|---|
-| `key` | 选项字母 | string | 是 | 大写 `A`–`H`，从 `A` 连续编号，不跳号 | `"A"` |
-| `text` | 选项内容 | string | 是 | Markdown + LaTeX；1–200 字；不含 `A.` 前缀 | `"（选项文本，公式写作 $x^{2}$）"` |
+| 字段     | 含义   | 类型     | 必填  | 格式 / 取值                             | 示例                      |
+| ------ | ---- | ------ | --- | ----------------------------------- | ----------------------- |
+| `key`  | 选项字母 | string | 是   | 大写 `A`–`H`，从 `A` 连续编号，不跳号           | `"A"`                   |
+| `text` | 选项内容 | string | 是   | Markdown + LaTeX；1–200 字；不含 `A.` 前缀 | `"（选项文本，公式写作 $x^{2}$）"` |
 
 规则：选择题至少 2 项；正确答案必须在 `options` 的 `key` 中；非选择题 `options=[]`，`answer` 直接给结果。
 
@@ -58,89 +58,89 @@
 
 ### 3.1 `source`
 
-| 字段 | 含义 | 类型 | 必填 | 格式 / 取值 | 示例 |
-|---|---|---|---|---|---|
-| `type` | 来源类型 | string | 是 | `self_built` / `textbook` / `exam` / `other` | `"self_built"` |
-| `url` | 来源链接 | string \| null | 是 | 无则 `null`；有则 `https://` 开头 | `null` |
-| `license_note` | 授权说明 | string | 是 | 5–120 字；自拟写"自拟题"，教材写版本与页码 | `"自拟题，未使用外部素材"` |
+| 字段             | 含义   | 类型             | 必填  | 格式 / 取值                                      | 示例              |
+| -------------- | ---- | -------------- | --- | -------------------------------------------- | --------------- |
+| `type`         | 来源类型 | string         | 是   | `self_built` / `textbook` / `exam` / `other` | `"self_built"`  |
+| `url`          | 来源链接 | string \| null | 是   | 无则 `null`；有则 `https://` 开头                   | `null`          |
+| `license_note` | 授权说明 | string         | 是   | 5–120 字；自拟写"自拟题"，教材写版本与页码                    | `"自拟题，未使用外部素材"` |
 
 `type=exam` 或来源为考试原卷时，`is_exam_question` 必须为 `true`。
 
 ### 3.2 `standard_solution`
 
-| 字段 | 含义 | 类型 | 必填 | 格式 / 取值 | 示例 |
-|---|---|---|---|---|---|
-| `method` | 解法名称 | string | 是 | 4–40 字 | `"换元法"` |
-| `nodes` | 解题节点 | array | 是 | 3–7 个，见下表 | 见下 |
-| `answer` | 标准答案 | string | 是 | 必须与顶层 `answer` 完全一致 | `"$x=1$"` |
+| 字段       | 含义   | 类型     | 必填  | 格式 / 取值             | 示例        |
+| -------- | ---- | ------ | --- | ------------------- | --------- |
+| `method` | 解法名称 | string | 是   | 4–40 字              | `"换元法"`   |
+| `nodes`  | 解题节点 | array  | 是   | 3–7 个，见下表           | 见下        |
+| `answer` | 标准答案 | string | 是   | 必须与顶层 `answer` 完全一致 | `"$x=1$"` |
 
 `nodes[]`：
 
-| 字段 | 含义 | 类型 | 必填 | 格式 / 取值 |
-|---|---|---|---|---|
-| `node_id` | 节点编号 | string | 是 | `n1`…`n7`，从 1 连续 |
-| `goal` | 该步目标 | string | 是 | 8–40 字，动词开头 |
-| `formula` | 该步核心式子 | string | 是 | LaTeX，不含 `$` |
-| `depends_on` | 依赖节点 | array | 是 | 前序 `node_id`；首节点 `[]` |
-| `common_errors` | 常见错误标签 | array | 是 | §4.2 枚举子集，1–2 个 |
-| `pass_criteria` | 判分依据 | string | 是 | 10–80 字，写"写对什么算过" |
-| `misconceptions` | 典型误解 | array | 否 | `[{id, claim}]`，最多 3 条 |
-| `mutation_candidates` | 变式槽 | array | 否 | `[{op, from, to}]`，最多 3 条 |
+| 字段                    | 含义     | 类型     | 必填  | 格式 / 取值                   |
+| --------------------- | ------ | ------ | --- | ------------------------- |
+| `node_id`             | 节点编号   | string | 是   | `n1`…`n7`，从 1 连续          |
+| `goal`                | 该步目标   | string | 是   | 8–40 字，动词开头               |
+| `formula`             | 该步核心式子 | string | 是   | LaTeX，不含 `$`              |
+| `depends_on`          | 依赖节点   | array  | 是   | 前序 `node_id`；首节点 `[]`     |
+| `common_errors`       | 常见错误标签 | array  | 是   | §4.2 枚举子集，1–2 个           |
+| `pass_criteria`       | 判分依据   | string | 是   | 10–80 字，写"写对什么算过"         |
+| `misconceptions`      | 典型误解   | array  | 否   | `[{id, claim}]`，最多 3 条    |
+| `mutation_candidates` | 变式槽    | array  | 否   | `[{op, from, to}]`，最多 3 条 |
 
 ### 3.3 `full_derivation[]`
 
-| 字段 | 含义 | 类型 | 必填 | 格式 / 取值 | 示例 |
-|---|---|---|---|---|---|
-| `text` | 推导段落 | string | 是 | 10–300 字；一段一个意思 | `"（推导说明）"` |
-| `latex` | 对应公式 | string \| null | 是 | LaTeX，不含 `$`；无公式填 `null` | `"x=1"` |
+| 字段      | 含义   | 类型             | 必填  | 格式 / 取值                  | 示例         |
+| ------- | ---- | -------------- | --- | ------------------------ | ---------- |
+| `text`  | 推导段落 | string         | 是   | 10–300 字；一段一个意思          | `"（推导说明）"` |
+| `latex` | 对应公式 | string \| null | 是   | LaTeX，不含 `$`；无公式填 `null` | `"x=1"`    |
 
 ## 4. 枚举字典
 
 ### 4.1 `question_type`
 
-| 值 | 含义 | 对 `options` 的要求 |
-|---|---|---|
-| `single_choice` | 单选 | 2–8 项，`answer` 为单个字母 |
-| `multi_choice` | 多选 | 2–8 项，`answer` 为字母升序拼接 |
-| `fill_blank` | 填空 | `[]`，多空用 `；` 分隔 |
-| `solution` | 解答/计算 | `[]`，`answer` 给最终结果 |
-| `true_false` | 判断 | `[]`，`answer` 为 `"true"` / `"false"` |
+| 值               | 含义    | 对 `options` 的要求                      |
+| --------------- | ----- | ------------------------------------ |
+| `single_choice` | 单选    | 2–8 项，`answer` 为单个字母                 |
+| `multi_choice`  | 多选    | 2–8 项，`answer` 为字母升序拼接               |
+| `fill_blank`    | 填空    | `[]`，多空用 `；` 分隔                      |
+| `solution`      | 解答/计算 | `[]`，`answer` 给最终结果                  |
+| `true_false`    | 判断    | `[]`，`answer` 为 `"true"` / `"false"` |
 
 ### 4.2 `error_labels` / `common_errors`
 
 固定七选一体系，**不得新增值**：
 
-| 值 | 中文 |
-|---|---|
-| `concept_misuse` | 概念误用 |
+| 值                    | 中文   |
+| -------------------- | ---- |
+| `concept_misuse`     | 概念误用 |
 | `condition_omission` | 条件遗漏 |
-| `formula_misuse` | 公式误用 |
-| `sign_error` | 符号错误 |
-| `step_skip` | 跳步 |
-| `calculation_error` | 计算失误 |
-| `reading_error` | 审题偏差 |
+| `formula_misuse`     | 公式误用 |
+| `sign_error`         | 符号错误 |
+| `step_skip`          | 跳步   |
+| `calculation_error`  | 计算失误 |
+| `reading_error`      | 审题偏差 |
 
 ### 4.3 `review_status`
 
-| 值 | 含义 | 生成时是否可用 |
-|---|---|---|
-| `new` | 未开始 | ✅ 唯一允许 |
-| `learning` | 学习中 | ❌ 运行态 |
-| `reviewing` | 复习中 | ❌ 运行态 |
-| `mastered` | 已掌握 | ❌ 运行态 |
+| 值           | 含义  | 生成时是否可用 |
+| ----------- | --- | ------- |
+| `new`       | 未开始 | ✅ 唯一允许  |
+| `learning`  | 学习中 | ❌ 运行态   |
+| `reviewing` | 复习中 | ❌ 运行态   |
+| `mastered`  | 已掌握 | ❌ 运行态   |
 
 ## 5. 字段命名规则
 
-| 规则 | 说明 |
-|---|---|
-| 命名风格 | `snake_case`，全小写；禁止驼峰、连字符、中文键名 |
-| 语义 | 用业务语义，不用缩写（`knowledge_points` 不写 `kp`） |
-| 布尔 | `is_` / `has_` 前缀，值只能是 `true` / `false` |
-| 数组 | 复数名词（`options`、`tags`、`nodes`） |
-| 枚举值 | 小写 `snake_case`（`single_choice`）；标签用 `kebab-case`（`log-domain`） |
-| ID | `question_id` 全大写；`node_id` 为 `n1`…；同一文件内不得重复 |
-| 时间 | 统一 `created_at` / `updated_at`，ISO 8601 带时区，不用时间戳数字 |
-| 禁止字段 | 不允许自造字段；确需扩展先改本规范并升 `schema_version` |
+| 规则   | 说明                                                              |
+| ---- | --------------------------------------------------------------- |
+| 命名风格 | `snake_case`，全小写；禁止驼峰、连字符、中文键名                                  |
+| 语义   | 用业务语义，不用缩写（`knowledge_points` 不写 `kp`）                          |
+| 布尔   | `is_` / `has_` 前缀，值只能是 `true` / `false`                         |
+| 数组   | 复数名词（`options`、`tags`、`nodes`）                                  |
+| 枚举值  | 小写 `snake_case`（`single_choice`）；标签用 `kebab-case`（`log-domain`） |
+| ID   | `question_id` 全大写；`node_id` 为 `n1`…；同一文件内不得重复                   |
+| 时间   | 统一 `created_at` / `updated_at`，ISO 8601 带时区，不用时间戳数字             |
+| 禁止字段 | 不允许自造字段；确需扩展先改本规范并升 `schema_version`                            |
 
 `question_id` 建议结构：`{学科码}-{专题码}-{三位序号}`，学科码如 `M`（数学）、`P`（物理），专题码 2–8 位，序号从 `001` 起。
 
@@ -163,32 +163,32 @@
 
 ### 7.1 必过（Hard，任一失败即整条拒收）
 
-| # | 规则 | 判定 |
-|---|---|---|
-| H1 | JSON 可解析，顶层为对象，批量文件为数组 | 解析失败即拒收 |
-| H2 | `schema_version="1.0"` | 不等即拒收 |
-| H3 | 必填字段齐全（§1 标记"是"） | 缺一即拒收 |
-| H4 | `question_id` 匹配正则且文件内唯一 | 重复/格式错即拒收 |
-| H5 | `subject` / `question_type` / `error_labels` / `difficulty` 在枚举内 | 越界即拒收 |
-| H6 | 选择题 `options` 2–8 项，`key` 从 `A` 连续 | 跳号/不足即拒收 |
-| H7 | 选择题 `answer` 的每个字母都在 `options[].key` 中 | 不存在即拒收 |
-| H8 | `standard_solution.nodes` 3–7 个，`node_id` 从 `n1` 连续 | 不满足即拒收 |
-| H9 | 顶层 `answer` === `standard_solution.answer` | 不一致即拒收 |
-| H10 | 时间符合 ISO 8601 带时区，且 `updated_at >= created_at` | 不满足即拒收 |
-| H11 | `is_exam_question` 为布尔值；`source.type=exam` 时必须为 `true` | 冲突即拒收 |
-| H12 | 文本中无 `<script`、无 `javascript:`、无 HTML 标签 | 命中即拒收 |
+| #   | 规则                                                               | 判定        |
+| --- | ---------------------------------------------------------------- | --------- |
+| H1  | JSON 可解析，顶层为对象，批量文件为数组                                           | 解析失败即拒收   |
+| H2  | `schema_version="1.0"`                                           | 不等即拒收     |
+| H3  | 必填字段齐全（§1 标记"是"）                                                 | 缺一即拒收     |
+| H4  | `question_id` 匹配正则且文件内唯一                                         | 重复/格式错即拒收 |
+| H5  | `subject` / `question_type` / `error_labels` / `difficulty` 在枚举内 | 越界即拒收     |
+| H6  | 选择题 `options` 2–8 项，`key` 从 `A` 连续                               | 跳号/不足即拒收  |
+| H7  | 选择题 `answer` 的每个字母都在 `options[].key` 中                           | 不存在即拒收    |
+| H8  | `standard_solution.nodes` 3–7 个，`node_id` 从 `n1` 连续              | 不满足即拒收    |
+| H9  | 顶层 `answer` === `standard_solution.answer`                       | 不一致即拒收    |
+| H10 | 时间符合 ISO 8601 带时区，且 `updated_at >= created_at`                   | 不满足即拒收    |
+| H11 | `is_exam_question` 为布尔值；`source.type=exam` 时必须为 `true`           | 冲突即拒收     |
+| H12 | 文本中无 `<script`、无 `javascript:`、无 HTML 标签                         | 命中即拒收     |
 
 ### 7.2 建议（Warn，记录但不阻断）
 
-| # | 规则 |
-|---|---|
-| W1 | `stem` 长度 10–800 字；超长建议拆分 |
-| W2 | `analysis` 30–1200 字；过短可能缺步骤 |
-| W3 | `tags` ≤8 个，且不含与 `knowledge_points` 完全重复的项 |
-| W4 | `knowledge_points` 1–5 个，名称与教材目录一致 |
-| W5 | LaTeX 花括号配平、`\left`/`\right` 成对 |
-| W6 | 同一 `topic` 下难度分布大致均衡（1/2/3 各占 20%–50%） |
-| W7 | 题干中不出现"如图"却没有图；本版本不支持图片，需改写为文字描述 |
+| #   | 规则                                         |
+| --- | ------------------------------------------ |
+| W1  | `stem` 长度 10–800 字；超长建议拆分                  |
+| W2  | `analysis` 30–1200 字；过短可能缺步骤               |
+| W3  | `tags` ≤8 个，且不含与 `knowledge_points` 完全重复的项 |
+| W4  | `knowledge_points` 1–5 个，名称与教材目录一致         |
+| W5  | LaTeX 花括号配平、`\left`/`\right` 成对            |
+| W6  | 同一 `topic` 下难度分布大致均衡（1/2/3 各占 20%–50%）     |
+| W7  | 题干中不出现"如图"却没有图；本版本不支持图片，需改写为文字描述           |
 
 ### 7.3 交付前自检脚本建议
 
@@ -256,31 +256,30 @@
 
 ## 9. 交付格式
 
-| 项 | 要求 |
-|---|---|
-| 文件 | 一个专题一个 `.json` 文件，UTF-8 无 BOM；文件名 `{subject}-{topic}-{批次}.json` |
-| 顶层 | JSON 数组，元素为 §1 对象；不要包 `{data: [...]}` |
-| 数量 | 单文件 20–100 题；超过 100 拆文件 |
-| 顺序 | 按 `question_id` 升序 |
-| 禁止 | 注释、尾逗号、Markdown 代码块包裹、真实题目以外的说明文字 |
-| 附带 | 同目录一份 `README.txt`：生成模型、生成日期、题目数量、人工复核人 |
+| 项   | 要求                                                              |
+| --- | --------------------------------------------------------------- |
+| 文件  | 一个专题一个 `.json` 文件，UTF-8 无 BOM；文件名 `{subject}-{topic}-{批次}.json` |
+| 顶层  | JSON 数组，元素为 §1 对象；不要包 `{data: [...]}`                           |
+| 数量  | 单文件 20–100 题；超过 100 拆文件                                         |
+| 顺序  | 按 `question_id` 升序                                              |
+| 禁止  | 注释、尾逗号、Markdown 代码块包裹、真实题目以外的说明文字                               |
+| 附带  | 同目录一份 `README.txt`：生成模型、生成日期、题目数量、人工复核人                         |
 
 ## 10. 附：与当前 v4 题库的字段映射
 
 当前系统的 `Question` 只消费下列字段；其余为**扩展字段**，导入器应保留原始 JSON，不要静默丢弃。
 
-| 本规范字段 | v4 现有字段 | 处理 |
-|---|---|---|
-| `question_id` / `subject` / `topic` / `chapter` | 同名 | 直接映射 |
-| `stem` / `stem_plain` | 同名 | 直接映射 |
-| `knowledge_points` | 同名 | 直接映射（数组） |
-| `difficulty` | `difficulty: 1\|2\|3` | 直接映射 |
-| `source` | 同名 | 直接映射；当前 TS 类型仅允许 `type="self_built"`，用其他值需先扩类型 |
-| `standard_solution` | 同名 | 直接映射；`nodes[].pass_criteria` 判题必需 |
-| `full_derivation` | 同名 | 直接映射 |
-| `answer` | `standard_solution.answer` | 两处必须一致 |
-| `analysis` | 无独立字段 | 可拼入 `full_derivation`，或作为展示字段存扩展 |
-| `question_type` / `options` | 无 | 扩展字段；当前判题按解答题处理 |
-| `error_labels` | 题库节点 `common_errors` | 可作为常见错因参考，不替代节点级标签 |
-| `tags` / `is_exam_question` / `review_status` / `created_at` / `updated_at` | 无或运行态 | 扩展字段；`is_exam_question` 必须在导入时转成图片/题目标记 |
-
+| 本规范字段                                                                       | v4 现有字段                    | 处理                                             |
+| --------------------------------------------------------------------------- | -------------------------- | ---------------------------------------------- |
+| `question_id` / `subject` / `topic` / `chapter`                             | 同名                         | 直接映射                                           |
+| `stem` / `stem_plain`                                                       | 同名                         | 直接映射                                           |
+| `knowledge_points`                                                          | 同名                         | 直接映射（数组）                                       |
+| `difficulty`                                                                | `difficulty: 1\|2\|3`      | 直接映射                                           |
+| `source`                                                                    | 同名                         | 直接映射；当前 TS 类型仅允许 `type="self_built"`，用其他值需先扩类型 |
+| `standard_solution`                                                         | 同名                         | 直接映射；`nodes[].pass_criteria` 判题必需              |
+| `full_derivation`                                                           | 同名                         | 直接映射                                           |
+| `answer`                                                                    | `standard_solution.answer` | 两处必须一致                                         |
+| `analysis`                                                                  | 无独立字段                      | 可拼入 `full_derivation`，或作为展示字段存扩展               |
+| `question_type` / `options`                                                 | 无                          | 扩展字段；当前判题按解答题处理                                |
+| `error_labels`                                                              | 题库节点 `common_errors`       | 可作为常见错因参考，不替代节点级标签                             |
+| `tags` / `is_exam_question` / `review_status` / `created_at` / `updated_at` | 无或运行态                      | 扩展字段；`is_exam_question` 必须在导入时转成图片/题目标记        |

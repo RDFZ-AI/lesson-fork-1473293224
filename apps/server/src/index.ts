@@ -85,7 +85,7 @@ await app.register(asrRoutes)
 app.get('/api/health', async () => ({
   ok: true,
   mode: effectiveMode,
-  storage: 'sqlite',
+  storage: 'json',
   users: repo.countUsers(),
   time: new Date().toISOString(),
 }))

@@ -1,7 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import Database from 'better-sqlite3'
 import { env, ensureDirs } from '../env'
 import type { ConfirmedSolution, GradeResult, LocateResult, RecognizeResult, TaskState } from '../types'
 
@@ -194,243 +193,73 @@ export interface BatchCandidateRec {
 
 /* --------------------------------- 数据库 --------------------------------- */
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS users (
-  user_id       TEXT PRIMARY KEY,
-  email         TEXT NOT NULL UNIQUE,
-  display_name  TEXT NOT NULL,
-  password_hash TEXT NOT NULL,
-  password_salt TEXT NOT NULL,
-  created_at    TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS images (
-  image_id         TEXT PRIMARY KEY,
-  owner_id         TEXT NOT NULL,
-  file             TEXT NOT NULL,
-  uri              TEXT NOT NULL,
-  width            INTEGER NOT NULL DEFAULT 0,
-  height           INTEGER NOT NULL DEFAULT 0,
-  bytes            INTEGER NOT NULL DEFAULT 0,
-  sha256           TEXT NOT NULL,
-  phash            TEXT,
-  mime             TEXT NOT NULL,
-  sample_id        TEXT,
-  is_exam_question INTEGER NOT NULL DEFAULT 0,
-  created_at       TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_images_owner ON images(owner_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_images_sha ON images(owner_id, sha256);
-
-CREATE TABLE IF NOT EXISTS tasks (
-  task_id     TEXT PRIMARY KEY,
-  kind        TEXT NOT NULL,
-  owner_id    TEXT NOT NULL,
-  status      TEXT NOT NULL,
-  stage       TEXT NOT NULL,
-  progress    INTEGER NOT NULL DEFAULT 0,
-  error_json  TEXT,
-  usage_json  TEXT NOT NULL,
-  created_at  TEXT NOT NULL,
-  updated_at  TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_tasks_owner ON tasks(owner_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS recognitions (
-  task_id      TEXT PRIMARY KEY,
-  image_id     TEXT NOT NULL,
-  owner_id     TEXT NOT NULL,
-  sample_id    TEXT,
-  payload_json TEXT NOT NULL,
-  created_at   TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_rec_owner ON recognitions(owner_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS confirmations (
-  confirm_id   TEXT PRIMARY KEY,
-  task_id      TEXT NOT NULL,
-  owner_id     TEXT NOT NULL,
-  version      INTEGER NOT NULL,
-  payload_json TEXT NOT NULL,
-  confirmed_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_conf_task ON confirmations(task_id, version);
-
-CREATE TABLE IF NOT EXISTS locates (
-  confirm_id   TEXT PRIMARY KEY,
-  owner_id     TEXT NOT NULL,
-  payload_json TEXT NOT NULL,
-  created_at   TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS gradings (
-  task_id          TEXT PRIMARY KEY,
-  confirm_id       TEXT NOT NULL,
-  owner_id         TEXT NOT NULL,
-  overall          TEXT NOT NULL,
-  primary_label    TEXT,
-  first_error_step INTEGER,
-  question_id      TEXT,
-  method           TEXT NOT NULL,
-  stem_snippet     TEXT NOT NULL,
-  source_type      TEXT NOT NULL,
-  payload_json     TEXT NOT NULL,
-  derivation_json  TEXT NOT NULL,
-  created_at       TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_gradings_owner ON gradings(owner_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_gradings_label ON gradings(owner_id, primary_label);
-
-CREATE TABLE IF NOT EXISTS notes (
-  grade_task_id TEXT PRIMARY KEY,
-  owner_id      TEXT NOT NULL,
-  note          TEXT NOT NULL,
-  updated_at    TEXT NOT NULL
-);
-
-/* ===================== V4 增量表（只加不删，旧库可直接升级） ===================== */
-
-CREATE TABLE IF NOT EXISTS review_schedules (
-  grade_task_id    TEXT PRIMARY KEY,
-  owner_id         TEXT NOT NULL,
-  question_id      TEXT,
-  stage            INTEGER NOT NULL DEFAULT 0,
-  due_at           TEXT NOT NULL,
-  last_reviewed_at TEXT,
-  review_count     INTEGER NOT NULL DEFAULT 0,
-  status           TEXT NOT NULL DEFAULT 'pending',
-  created_at       TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_review_due ON review_schedules(owner_id, due_at);
-
-CREATE TABLE IF NOT EXISTS review_attempts (
-  attempt_id          TEXT PRIMARY KEY,
-  owner_id            TEXT NOT NULL,
-  grade_task_id       TEXT NOT NULL,
-  image_id            TEXT,
-  confirm_id          TEXT,
-  node_judgement_json TEXT NOT NULL,
-  overall             TEXT NOT NULL,
-  stage_before        INTEGER,
-  stage_after         INTEGER,
-  created_at          TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_attempts ON review_attempts(owner_id, grade_task_id, created_at);
-
-CREATE TABLE IF NOT EXISTS feynman_sessions (
-  session_id          TEXT PRIMARY KEY,
-  owner_id            TEXT NOT NULL,
-  grade_task_id       TEXT NOT NULL,
-  question_id         TEXT,
-  template_version    TEXT NOT NULL,
-  state               TEXT NOT NULL DEFAULT 'pending',
-  rounds_planned      INTEGER NOT NULL DEFAULT 2,
-  rounds_done         INTEGER NOT NULL DEFAULT 0,
-  mastery_confidence  REAL,
-  mastery_probability REAL,
-  memorized_recitation INTEGER NOT NULL DEFAULT 0,
-  patched             INTEGER NOT NULL DEFAULT 0,
-  created_at          TEXT NOT NULL,
-  finished_at         TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_feynman ON feynman_sessions(owner_id, grade_task_id, created_at);
-
-CREATE TABLE IF NOT EXISTS feynman_rounds (
-  round_id          TEXT PRIMARY KEY,
-  session_id        TEXT NOT NULL,
-  idx               INTEGER NOT NULL,
-  q_text            TEXT NOT NULL,
-  q_template_id     TEXT,
-  a_text            TEXT,
-  input_mode        TEXT,
-  round_kind        TEXT NOT NULL,
-  reask_of          TEXT,
-  probe_type        TEXT,
-  jargon_flag       INTEGER NOT NULL DEFAULT 0,
-  score_json        TEXT,
-  verdict           TEXT,
-  effective_verdict TEXT,
-  gap               TEXT,
-  created_at        TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_rounds ON feynman_rounds(session_id, idx);
-
-CREATE TABLE IF NOT EXISTS review_states (
-  owner_id           TEXT NOT NULL,
-  scope              TEXT NOT NULL,
-  target_id          TEXT NOT NULL,
-  state              TEXT NOT NULL DEFAULT 'pending',
-  mastery_confidence REAL,
-  consecutive_fail   INTEGER NOT NULL DEFAULT 0,
-  memorized_flag     INTEGER NOT NULL DEFAULT 0,
-  updated_at         TEXT NOT NULL,
-  PRIMARY KEY (owner_id, scope, target_id)
-);
-
-CREATE TABLE IF NOT EXISTS pdf_records (
-  pdf_id           TEXT PRIMARY KEY,
-  owner_id         TEXT NOT NULL,
-  kind             TEXT NOT NULL,
-  scope_json       TEXT NOT NULL,
-  status           TEXT NOT NULL,
-  url              TEXT,
-  pages            INTEGER,
-  bytes            INTEGER,
-  content_hash     TEXT,
-  template_version TEXT,
-  render_version   TEXT,
-  data_version     INTEGER,
-  generated_at     TEXT NOT NULL,
-  error            TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_pdf ON pdf_records(owner_id, generated_at DESC);
-
-CREATE TABLE IF NOT EXISTS batches (
-  batch_id     TEXT PRIMARY KEY,
-  owner_id     TEXT NOT NULL,
-  source_type  TEXT NOT NULL,
-  page_count   INTEGER NOT NULL,
-  status       TEXT NOT NULL,
-  payload_json TEXT NOT NULL,
-  created_at   TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS batch_candidates (
-  cand_id     TEXT PRIMARY KEY,
-  batch_id    TEXT NOT NULL,
-  owner_id    TEXT NOT NULL,
-  page_idx    INTEGER,
-  bbox_json   TEXT,
-  question_no TEXT,
-  stem_text   TEXT,
-  stem_hash   TEXT,
-  dup_of      TEXT,
-  ocr_conf    REAL,
-  kg_json     TEXT,
-  state       TEXT NOT NULL DEFAULT 'pending',
-  question_id TEXT,
-  created_at  TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_cands ON batch_candidates(batch_id, page_idx);
-`
-
-function nowIso() {
-  return new Date().toISOString()
-}
-
 class Repo {
-  readonly db: Database.Database
+  private file: string
+  private data: any
+  private depth = 0
 
   constructor() {
     ensureDirs()
-    this.db = new Database(path.join(env.dataDir, 'app.db'))
-    this.db.pragma('journal_mode = WAL')
-    this.db.pragma('foreign_keys = ON')
-    this.db.exec(SCHEMA)
+    this.file = path.join(env.dataDir, 'db.json')
+    this.data = this.load()
+  }
+
+  private empty() {
+    return {
+      version: 1,
+      users: [],
+      images: [],
+      tasks: [],
+      recognitions: [],
+      confirmations: [],
+      locates: [],
+      gradings: [],
+      notes: [],
+      review_schedules: [],
+      review_attempts: [],
+      feynman_sessions: [],
+      feynman_rounds: [],
+      review_states: [],
+      pdf_records: [],
+      batches: [],
+      batch_candidates: [],
+    }
+  }
+
+  private load(): any {
+    if (!fs.existsSync(this.file)) return this.empty()
+    const raw = fs.readFileSync(this.file, 'utf8')
+    try {
+      return { ...this.empty(), ...JSON.parse(raw) }
+    } catch {
+      throw new Error(`数据文件损坏，拒绝覆盖：${this.file}`)
+    }
+  }
+
+  /** 一次业务操作一个写入批次：嵌套调用只在最外层落盘一次 */
+  private tx<T>(fn: () => T): T {
+    this.depth++
+    try {
+      return fn()
+    } finally {
+      this.depth--
+      if (this.depth === 0) this.flush()
+    }
+  }
+
+  /** 先写临时文件再原子改名，避免半写状态 */
+  private flush() {
+    const tmp = `${this.file}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(this.data))
+    fs.renameSync(tmp, this.file)
   }
 
   close() {
-    this.db.close()
+    this.flush()
+  }
+
+  private byId(list: any[], key: string, id: string) {
+    return list.find((r) => r[key] === id)
   }
 
   /* -------------------------------- 用户 -------------------------------- */
@@ -447,19 +276,14 @@ class Repo {
   }
 
   findUserByEmail(email: string): UserRec | undefined {
-    return this.db.prepare('SELECT * FROM users WHERE lower(email) = lower(?)').get(email) as UserRec | undefined
+    return this.data.users.find((u: UserRec) => u.email.toLowerCase() === email.toLowerCase())
   }
 
   findUserById(id: string): UserRec | undefined {
-    return this.db.prepare('SELECT * FROM users WHERE user_id = ?').get(id) as UserRec | undefined
+    return this.byId(this.data.users, 'user_id', id)
   }
 
-  createUser(input: {
-    email: string
-    display_name: string
-    password: string
-    user_id?: string
-  }): UserRec {
+  createUser(input: { email: string; display_name: string; password: string; user_id?: string }): UserRec {
     const salt = crypto.randomBytes(16).toString('hex')
     const rec: UserRec = {
       user_id: input.user_id ?? `u_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
@@ -469,611 +293,392 @@ class Repo {
       password_salt: salt,
       created_at: nowIso(),
     }
-    this.db
-      .prepare(
-        'INSERT INTO users (user_id,email,display_name,password_hash,password_salt,created_at) VALUES (?,?,?,?,?,?)',
-      )
-      .run(rec.user_id, rec.email, rec.display_name, rec.password_hash, rec.password_salt, rec.created_at)
+    this.tx(() => this.data.users.push(rec))
     return rec
   }
 
   countUsers(): number {
-    return (this.db.prepare('SELECT COUNT(*) AS c FROM users').get() as { c: number }).c
+    return this.data.users.length
   }
 
   /* -------------------------------- 图片 -------------------------------- */
 
   insertImage(rec: ImageRec) {
-    this.db
-      .prepare(
-        `INSERT INTO images (image_id,owner_id,file,uri,width,height,bytes,sha256,phash,mime,sample_id,is_exam_question,created_at)
-         VALUES (@image_id,@owner_id,@file,@uri,@width,@height,@bytes,@sha256,@phash,@mime,@sample_id,@is_exam_question,@created_at)`,
-      )
-      .run({ ...rec, is_exam_question: rec.is_exam_question ? 1 : 0 })
-  }
-
-  private mapImage(row: any): ImageRec | undefined {
-    if (!row) return undefined
-    return { ...row, is_exam_question: Boolean(row.is_exam_question) } as ImageRec
+    this.tx(() => {
+      const i = this.data.images.findIndex((r: ImageRec) => r.image_id === rec.image_id)
+      if (i >= 0) this.data.images[i] = { ...rec }
+      else this.data.images.push({ ...rec })
+    })
   }
 
   getImage(image_id: string): ImageRec | undefined {
-    return this.mapImage(this.db.prepare('SELECT * FROM images WHERE image_id = ?').get(image_id))
+    return this.byId(this.data.images, 'image_id', image_id)
   }
 
   getImageOwned(image_id: string, owner_id: string): ImageRec | undefined {
-    return this.mapImage(
-      this.db.prepare('SELECT * FROM images WHERE image_id = ? AND owner_id = ?').get(image_id, owner_id),
-    )
+    return this.data.images.find((r: ImageRec) => r.image_id === image_id && r.owner_id === owner_id)
   }
 
-  /** 去重：同 owner、同样本归属下，sha256 相同或感知哈希汉明距离 ≤ 阈值 */
   findDuplicate(owner_id: string, sha256: string, phash: string | null, sample_id: string | null): ImageRec | undefined {
     const sampleKey = sample_id ?? ''
-    const exact = this.db
-      .prepare(
-        `SELECT * FROM images WHERE owner_id = ? AND sha256 = ? AND IFNULL(sample_id,'') = ? ORDER BY created_at DESC LIMIT 1`,
-      )
-      .get(owner_id, sha256, sampleKey)
-    if (exact) return this.mapImage(exact)
-
+    const same = this.data.images
+      .filter((r: ImageRec) => r.owner_id === owner_id && (r.sample_id ?? '') === sampleKey)
+      .sort((a: ImageRec, b: ImageRec) => b.created_at.localeCompare(a.created_at))
+    const exact = same.find((r: ImageRec) => r.sha256 === sha256)
+    if (exact) return exact
     if (!phash) return undefined
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM images WHERE owner_id = ? AND phash IS NOT NULL AND IFNULL(sample_id,'') = ? ORDER BY created_at DESC LIMIT 50`,
-      )
-      .all(owner_id, sampleKey) as any[]
-    for (const row of rows) {
-      if (phashDistance(row.phash, phash) <= 5) return this.mapImage(row)
+    for (const row of same.filter((r: ImageRec) => r.phash).slice(0, 50)) {
+      if (phashDistance(row.phash!, phash) <= 5) return row
     }
     return undefined
   }
 
   setImageExamFlag(image_id: string, owner_id: string, flag: boolean) {
-    this.db
-      .prepare('UPDATE images SET is_exam_question = ? WHERE image_id = ? AND owner_id = ?')
-      .run(flag ? 1 : 0, image_id, owner_id)
+    this.tx(() => {
+      const rec = this.data.images.find((r: ImageRec) => r.image_id === image_id && r.owner_id === owner_id)
+      if (rec) rec.is_exam_question = flag
+    })
   }
 
   /* -------------------------------- 任务 -------------------------------- */
 
   upsertTask(t: TaskState) {
-    this.db
-      .prepare(
-        `INSERT INTO tasks (task_id,kind,owner_id,status,stage,progress,error_json,usage_json,created_at,updated_at)
-         VALUES (@task_id,@kind,@owner_id,@status,@stage,@progress,@error_json,@usage_json,@created_at,@updated_at)
-         ON CONFLICT(task_id) DO UPDATE SET
-           status=excluded.status, stage=excluded.stage, progress=excluded.progress,
-           error_json=excluded.error_json, usage_json=excluded.usage_json, updated_at=excluded.updated_at`,
-      )
-      .run({
-        task_id: t.task_id,
-        kind: t.kind,
-        owner_id: t.owner_id,
-        status: t.status,
-        stage: t.stage,
-        progress: t.progress,
-        error_json: t.error ? JSON.stringify(t.error) : null,
-        usage_json: JSON.stringify(t.usage),
-        created_at: t.created_at,
-        updated_at: t.updated_at,
-      })
+    this.tx(() => {
+      const cur = this.byId(this.data.tasks, 'task_id', t.task_id)
+      if (cur) {
+        Object.assign(cur, {
+          status: t.status,
+          stage: t.stage,
+          progress: t.progress,
+          error: t.error ?? null,
+          usage: t.usage,
+          updated_at: t.updated_at,
+        })
+      } else {
+        this.data.tasks.push({ ...t, error: t.error ?? null })
+      }
+    })
   }
 
   getTask(task_id: string): TaskState | undefined {
-    const row = this.db.prepare('SELECT * FROM tasks WHERE task_id = ?').get(task_id) as any
-    if (!row) return undefined
-    return {
-      task_id: row.task_id,
-      kind: row.kind,
-      owner_id: row.owner_id,
-      status: row.status,
-      stage: row.stage,
-      progress: row.progress,
-      error: row.error_json ? JSON.parse(row.error_json) : null,
-      created_at: row.created_at,
-      updated_at: row.updated_at,
-      usage: JSON.parse(row.usage_json),
-    }
+    const r = this.byId(this.data.tasks, 'task_id', task_id)
+    return r ? ({ ...r } as TaskState) : undefined
   }
 
   /* ------------------------------- 识别结果 ------------------------------- */
 
   insertRecognition(rec: RecognitionRec) {
-    const { owner_id, image_id, sample_id, created_at, ...payload } = rec
-    this.db
-      .prepare(
-        'INSERT OR REPLACE INTO recognitions (task_id,image_id,owner_id,sample_id,payload_json,created_at) VALUES (?,?,?,?,?,?)',
-      )
-      .run(rec.task_id, image_id, owner_id, sample_id, JSON.stringify(payload), created_at)
+    this.tx(() => {
+      const i = this.data.recognitions.findIndex((r: RecognitionRec) => r.task_id === rec.task_id)
+      if (i >= 0) this.data.recognitions[i] = { ...rec }
+      else this.data.recognitions.push({ ...rec })
+    })
   }
 
   getRecognition(task_id: string): RecognitionRec | undefined {
-    const row = this.db.prepare('SELECT * FROM recognitions WHERE task_id = ?').get(task_id) as any
-    if (!row) return undefined
-    return {
-      ...JSON.parse(row.payload_json),
-      image_id: row.image_id,
-      owner_id: row.owner_id,
-      sample_id: row.sample_id,
-      created_at: row.created_at,
-    }
+    return this.byId(this.data.recognitions, 'task_id', task_id)
   }
 
   /* ------------------------------ ConfirmedSolution ------------------------------ */
 
   insertConfirmation(sol: ConfirmedSolution) {
-    this.db
-      .prepare(
-        'INSERT INTO confirmations (confirm_id,task_id,owner_id,version,payload_json,confirmed_at) VALUES (?,?,?,?,?,?)',
-      )
-      .run(sol.confirm_id, sol.task_id, sol.confirmed_by, sol.version, JSON.stringify(sol), sol.confirmed_at)
+    this.tx(() => {
+      const i = this.data.confirmations.findIndex((r: ConfirmedSolution) => r.confirm_id === sol.confirm_id)
+      if (i >= 0) this.data.confirmations[i] = { ...sol }
+      else this.data.confirmations.push({ ...sol })
+    })
   }
 
   getConfirmation(confirm_id: string): ConfirmedSolution | undefined {
-    const row = this.db.prepare('SELECT payload_json FROM confirmations WHERE confirm_id = ?').get(confirm_id) as any
-    return row ? (JSON.parse(row.payload_json) as ConfirmedSolution) : undefined
+    return this.byId(this.data.confirmations, 'confirm_id', confirm_id)
   }
 
   listConfirmationsByTask(task_id: string): ConfirmedSolution[] {
-    const rows = this.db
-      .prepare('SELECT payload_json FROM confirmations WHERE task_id = ? ORDER BY version ASC')
-      .all(task_id) as any[]
-    return rows.map((r) => JSON.parse(r.payload_json) as ConfirmedSolution)
+    return this.data.confirmations
+      .filter((r: ConfirmedSolution) => r.task_id === task_id)
+      .sort((a: ConfirmedSolution, b: ConfirmedSolution) => a.version - b.version)
   }
 
   /* --------------------------------- 定位 --------------------------------- */
 
   insertLocate(rec: LocateRec) {
-    this.db
-      .prepare('INSERT OR REPLACE INTO locates (confirm_id,owner_id,payload_json,created_at) VALUES (?,?,?,?)')
-      .run(rec.confirm_id, rec.owner_id, JSON.stringify(rec.result), rec.created_at)
+    this.tx(() => {
+      const i = this.data.locates.findIndex((r: LocateRec) => r.confirm_id === rec.confirm_id)
+      if (i >= 0) this.data.locates[i] = { ...rec }
+      else this.data.locates.push({ ...rec })
+    })
   }
 
   getLocate(confirm_id: string): LocateResult | undefined {
-    const row = this.db.prepare('SELECT payload_json FROM locates WHERE confirm_id = ?').get(confirm_id) as any
-    return row ? (JSON.parse(row.payload_json) as LocateResult) : undefined
+    const r = this.byId(this.data.locates, 'confirm_id', confirm_id)
+    return r?.result
   }
 
   /* --------------------------------- 批改 --------------------------------- */
 
   insertGrading(rec: GradingRec, stemSnippet: string) {
     const r = rec.result
-    this.db
-      .prepare(
-        `INSERT OR REPLACE INTO gradings
-         (task_id,confirm_id,owner_id,overall,primary_label,first_error_step,question_id,method,stem_snippet,source_type,payload_json,derivation_json,created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .run(
-        rec.task_id,
-        rec.confirm_id,
-        rec.owner_id,
-        r.overall,
-        r.error_localization.primary_label,
-        r.error_localization.first_error_step,
-        r.provenance.question_id,
-        r.method,
-        stemSnippet,
-        r.provenance.source_type,
-        JSON.stringify(r),
-        JSON.stringify(rec.derivation),
-        rec.created_at,
-      )
+    const row = {
+      task_id: rec.task_id,
+      confirm_id: rec.confirm_id,
+      owner_id: rec.owner_id,
+      overall: r.overall,
+      primary_label: r.error_localization.primary_label,
+      first_error_step: r.error_localization.first_error_step,
+      question_id: r.provenance.question_id,
+      method: r.method,
+      stem_snippet: stemSnippet,
+      source_type: r.provenance.source_type,
+      result: r,
+      derivation: rec.derivation,
+      created_at: rec.created_at,
+    }
+    this.tx(() => {
+      const i = this.data.gradings.findIndex((g: any) => g.task_id === rec.task_id)
+      if (i >= 0) this.data.gradings[i] = row
+      else this.data.gradings.push(row)
+    })
   }
 
   getGrading(task_id: string): GradingRec | undefined {
-    const row = this.db.prepare('SELECT * FROM gradings WHERE task_id = ?').get(task_id) as any
-    if (!row) return undefined
-    return {
-      task_id: row.task_id,
-      confirm_id: row.confirm_id,
-      owner_id: row.owner_id,
-      result: JSON.parse(row.payload_json) as GradeResult,
-      derivation: JSON.parse(row.derivation_json),
-      created_at: row.created_at,
-    }
+    const r = this.byId(this.data.gradings, 'task_id', task_id)
+    return r ? { task_id: r.task_id, confirm_id: r.confirm_id, owner_id: r.owner_id, result: r.result, derivation: r.derivation, created_at: r.created_at } : undefined
   }
 
   listGradings(owner_id: string, opts: { labels?: string[]; overall?: string; limit?: number } = {}): RecordSummary[] {
-    const where: string[] = ['owner_id = ?']
-    const params: any[] = [owner_id]
-    if (opts.labels?.length) {
-      where.push(`primary_label IN (${opts.labels.map(() => '?').join(',')})`)
-      params.push(...opts.labels)
-    }
-    if (opts.overall) {
-      where.push('overall = ?')
-      params.push(opts.overall)
-    }
     const limit = Math.min(100, opts.limit ?? 50)
-    const rows = this.db
-      .prepare(
-        `SELECT task_id,created_at,overall,primary_label,first_error_step,question_id,method,stem_snippet,source_type
-         FROM gradings WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ${limit}`,
-      )
-      .all(...params) as RecordSummary[]
-    return rows
+    return this.data.gradings
+      .filter((r: any) => r.owner_id === owner_id)
+      .filter((r: any) => (opts.labels?.length ? opts.labels.includes(r.primary_label) : true))
+      .filter((r: any) => (opts.overall ? r.overall === opts.overall : true))
+      .sort((a: any, b: any) => b.created_at.localeCompare(a.created_at))
+      .slice(0, limit)
+      .map((r: any) => ({
+        task_id: r.task_id,
+        created_at: r.created_at,
+        overall: r.overall,
+        primary_label: r.primary_label,
+        first_error_step: r.first_error_step,
+        question_id: r.question_id,
+        method: r.method,
+        stem_snippet: r.stem_snippet,
+        source_type: r.source_type,
+      }))
   }
 
   labelCounts(owner_id: string): { label: string; count: number }[] {
-    return this.db
-      .prepare(
-        `SELECT primary_label AS label, COUNT(*) AS count FROM gradings
-         WHERE owner_id = ? AND primary_label IS NOT NULL GROUP BY primary_label ORDER BY count DESC`,
-      )
-      .all(owner_id) as { label: string; count: number }[]
+    const map = new Map<string, number>()
+    for (const r of this.data.gradings) {
+      if (r.owner_id !== owner_id || !r.primary_label) continue
+      map.set(r.primary_label, (map.get(r.primary_label) ?? 0) + 1)
+    }
+    return [...map.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count)
   }
 
   overallCounts(owner_id: string): { overall: string; count: number }[] {
-    return this.db
-      .prepare('SELECT overall, COUNT(*) AS count FROM gradings WHERE owner_id = ? GROUP BY overall')
-      .all(owner_id) as { overall: string; count: number }[]
+    const map = new Map<string, number>()
+    for (const r of this.data.gradings) {
+      if (r.owner_id !== owner_id) continue
+      map.set(r.overall, (map.get(r.overall) ?? 0) + 1)
+    }
+    return [...map.entries()].map(([overall, count]) => ({ overall, count }))
   }
 
   /* --------------------------------- 备注 --------------------------------- */
 
   getNote(grade_task_id: string): NoteRec | undefined {
-    return this.db.prepare('SELECT * FROM notes WHERE grade_task_id = ?').get(grade_task_id) as NoteRec | undefined
+    return this.byId(this.data.notes, 'grade_task_id', grade_task_id)
   }
 
   upsertNote(grade_task_id: string, owner_id: string, note: string) {
-    this.db
-      .prepare(
-        `INSERT INTO notes (grade_task_id,owner_id,note,updated_at) VALUES (?,?,?,?)
-         ON CONFLICT(grade_task_id) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at`,
-      )
-      .run(grade_task_id, owner_id, note, nowIso())
+    this.tx(() => {
+      const cur = this.byId(this.data.notes, 'grade_task_id', grade_task_id)
+      if (cur) Object.assign(cur, { owner_id, note, updated_at: nowIso() })
+      else this.data.notes.push({ grade_task_id, owner_id, note, updated_at: nowIso() })
+    })
   }
 
   /* ============================ V4：复习调度 ============================ */
 
   ensureSchedule(grade_task_id: string, owner_id: string, question_id: string | null, dueAt?: string) {
     const due = dueAt ?? new Date(Date.now() + 24 * 3600 * 1000).toISOString()
-    this.db
-      .prepare(
-        `INSERT OR IGNORE INTO review_schedules
-         (grade_task_id,owner_id,question_id,stage,due_at,last_reviewed_at,review_count,status,created_at)
-         VALUES (?,?,?,0,?,NULL,0,'pending',?)`,
-      )
-      .run(grade_task_id, owner_id, question_id, due, nowIso())
+    this.tx(() => {
+      if (this.byId(this.data.review_schedules, 'grade_task_id', grade_task_id)) return
+      this.data.review_schedules.push({
+        grade_task_id,
+        owner_id,
+        question_id,
+        stage: 0,
+        due_at: due,
+        last_reviewed_at: null,
+        review_count: 0,
+        status: 'pending',
+        created_at: nowIso(),
+      })
+    })
   }
 
   getSchedule(grade_task_id: string): ReviewScheduleRec | undefined {
-    return this.db.prepare('SELECT * FROM review_schedules WHERE grade_task_id = ?').get(grade_task_id) as
-      | ReviewScheduleRec
-      | undefined
+    return this.byId(this.data.review_schedules, 'grade_task_id', grade_task_id)
   }
 
   listDueSchedules(owner_id: string, beforeIso: string): ReviewScheduleRec[] {
-    return this.db
-      .prepare(
-        `SELECT * FROM review_schedules WHERE owner_id = ? AND due_at <= ? AND status != 'paused'
-         ORDER BY due_at ASC LIMIT 200`,
-      )
-      .all(owner_id, beforeIso) as ReviewScheduleRec[]
+    return this.data.review_schedules
+      .filter((r: ReviewScheduleRec) => r.owner_id === owner_id && r.due_at <= beforeIso && r.status !== 'paused')
+      .sort((a: ReviewScheduleRec, b: ReviewScheduleRec) => a.due_at.localeCompare(b.due_at))
+      .slice(0, 200)
   }
 
   advanceSchedule(grade_task_id: string, passed: boolean, intervals: number[]) {
     const cur = this.getSchedule(grade_task_id)
     if (!cur) return
     const stage = passed ? Math.min(cur.stage + 1, intervals.length - 1) : 0
-    const days = intervals[stage]
-    const due = new Date(Date.now() + days * 24 * 3600 * 1000).toISOString()
-    this.db
-      .prepare(
-        `UPDATE review_schedules SET stage=?, due_at=?, last_reviewed_at=?, review_count=review_count+1 WHERE grade_task_id=?`,
-      )
-      .run(stage, due, nowIso(), grade_task_id)
+    const due = new Date(Date.now() + intervals[stage] * 24 * 3600 * 1000).toISOString()
+    this.tx(() => {
+      Object.assign(cur, { stage, due_at: due, last_reviewed_at: nowIso(), review_count: cur.review_count + 1 })
+    })
   }
 
   insertAttempt(rec: ReviewAttemptRec) {
-    this.db
-      .prepare(
-        `INSERT INTO review_attempts
-         (attempt_id,owner_id,grade_task_id,image_id,confirm_id,node_judgement_json,overall,stage_before,stage_after,created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .run(
-        rec.attempt_id,
-        rec.owner_id,
-        rec.grade_task_id,
-        rec.image_id,
-        rec.confirm_id,
-        JSON.stringify(rec.node_judgement),
-        rec.overall,
-        rec.stage_before,
-        rec.stage_after,
-        rec.created_at,
-      )
+    this.tx(() => this.data.review_attempts.push({ ...rec }))
   }
 
   listAttempts(owner_id: string, grade_task_id: string): ReviewAttemptRec[] {
-    const rows = this.db
-      .prepare(
-        'SELECT * FROM review_attempts WHERE owner_id=? AND grade_task_id=? ORDER BY created_at DESC',
-      )
-      .all(owner_id, grade_task_id) as any[]
-    return rows.map((r) => ({ ...r, node_judgement: JSON.parse(r.node_judgement_json) }))
+    return this.data.review_attempts
+      .filter((r: ReviewAttemptRec) => r.owner_id === owner_id && r.grade_task_id === grade_task_id)
+      .sort((a: ReviewAttemptRec, b: ReviewAttemptRec) => b.created_at.localeCompare(a.created_at))
   }
 
   /* ============================ V4：费曼追问 ============================ */
 
   insertSession(s: FeynmanSessionRec) {
-    this.db
-      .prepare(
-        `INSERT INTO feynman_sessions
-         (session_id,owner_id,grade_task_id,question_id,template_version,state,rounds_planned,rounds_done,
-          mastery_confidence,mastery_probability,memorized_recitation,patched,created_at,finished_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .run(
-        s.session_id,
-        s.owner_id,
-        s.grade_task_id,
-        s.question_id,
-        s.template_version,
-        s.state,
-        s.rounds_planned,
-        s.rounds_done,
-        s.mastery_confidence,
-        s.mastery_probability,
-        s.memorized_recitation ? 1 : 0,
-        s.patched ? 1 : 0,
-        s.created_at,
-        s.finished_at,
-      )
+    this.tx(() => this.data.feynman_sessions.push({ ...s }))
   }
 
   updateSession(session_id: string, patch: Partial<FeynmanSessionRec>) {
-    const cur = this.getSession(session_id)
+    const cur = this.byId(this.data.feynman_sessions, 'session_id', session_id)
     if (!cur) return
-    const next = { ...cur, ...patch }
-    this.db
-      .prepare(
-        `UPDATE feynman_sessions SET state=?, rounds_done=?, mastery_confidence=?, mastery_probability=?,
-         memorized_recitation=?, patched=?, finished_at=? WHERE session_id=?`,
-      )
-      .run(
-        next.state,
-        next.rounds_done,
-        next.mastery_confidence,
-        next.mastery_probability,
-        next.memorized_recitation ? 1 : 0,
-        next.patched ? 1 : 0,
-        next.finished_at,
-        session_id,
-      )
+    this.tx(() => Object.assign(cur, patch))
   }
 
   getSession(session_id: string): FeynmanSessionRec | undefined {
-    const r = this.db.prepare('SELECT * FROM feynman_sessions WHERE session_id=?').get(session_id) as any
-    return r ? { ...r, memorized_recitation: Boolean(r.memorized_recitation), patched: Boolean(r.patched) } : undefined
+    return this.byId(this.data.feynman_sessions, 'session_id', session_id)
   }
 
   listSessions(owner_id: string, grade_task_id?: string): FeynmanSessionRec[] {
-    const rows = grade_task_id
-      ? this.db
-          .prepare('SELECT * FROM feynman_sessions WHERE owner_id=? AND grade_task_id=? ORDER BY created_at DESC')
-          .all(owner_id, grade_task_id)
-      : this.db
-          .prepare('SELECT * FROM feynman_sessions WHERE owner_id=? ORDER BY created_at DESC LIMIT 100')
-          .all(owner_id)
-    return (rows as any[]).map((r) => ({
-      ...r,
-      memorized_recitation: Boolean(r.memorized_recitation),
-      patched: Boolean(r.patched),
-    }))
+    const rows = this.data.feynman_sessions
+      .filter((r: FeynmanSessionRec) => r.owner_id === owner_id && (grade_task_id ? r.grade_task_id === grade_task_id : true))
+      .sort((a: FeynmanSessionRec, b: FeynmanSessionRec) => b.created_at.localeCompare(a.created_at))
+    return grade_task_id ? rows : rows.slice(0, 100)
   }
 
   insertRound(r: FeynmanRoundRec) {
-    this.db
-      .prepare(
-        `INSERT INTO feynman_rounds
-         (round_id,session_id,idx,q_text,q_template_id,a_text,input_mode,round_kind,reask_of,probe_type,
-          jargon_flag,score_json,verdict,effective_verdict,gap,created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .run(
-        r.round_id,
-        r.session_id,
-        r.idx,
-        r.q_text,
-        r.q_template_id,
-        r.a_text,
-        r.input_mode,
-        r.round_kind,
-        r.reask_of,
-        r.probe_type,
-        r.jargon_flag ? 1 : 0,
-        r.score ? JSON.stringify(r.score) : null,
-        r.verdict,
-        r.effective_verdict,
-        r.gap,
-        r.created_at,
-      )
+    this.tx(() => this.data.feynman_rounds.push({ ...r }))
   }
 
   updateRound(round_id: string, patch: Partial<FeynmanRoundRec>) {
-    const cur = this.db.prepare('SELECT * FROM feynman_rounds WHERE round_id=?').get(round_id) as any
+    const cur = this.byId(this.data.feynman_rounds, 'round_id', round_id)
     if (!cur) return
-    const next = { ...cur, ...patch, score: patch.score ?? (cur.score_json ? JSON.parse(cur.score_json) : null) }
-    this.db
-      .prepare(
-        `UPDATE feynman_rounds SET a_text=?, input_mode=?, jargon_flag=?, score_json=?, verdict=?,
-         effective_verdict=?, gap=? WHERE round_id=?`,
-      )
-      .run(
-        next.a_text,
-        next.input_mode,
-        next.jargon_flag ? 1 : 0,
-        next.score ? JSON.stringify(next.score) : null,
-        next.verdict,
-        next.effective_verdict,
-        next.gap,
-        round_id,
-      )
+    this.tx(() => Object.assign(cur, patch))
   }
 
   listRounds(session_id: string): FeynmanRoundRec[] {
-    const rows = this.db
-      .prepare('SELECT * FROM feynman_rounds WHERE session_id=? ORDER BY idx ASC')
-      .all(session_id) as any[]
-    return rows.map((r) => ({
-      ...r,
-      jargon_flag: Boolean(r.jargon_flag),
-      score: r.score_json ? JSON.parse(r.score_json) : null,
-    }))
+    return this.data.feynman_rounds
+      .filter((r: FeynmanRoundRec) => r.session_id === session_id)
+      .sort((a: FeynmanRoundRec, b: FeynmanRoundRec) => a.idx - b.idx)
   }
 
   /* ============================ V4：掌握状态 ============================ */
 
   upsertState(rec: ReviewStateRec) {
-    this.db
-      .prepare(
-        `INSERT INTO review_states (owner_id,scope,target_id,state,mastery_confidence,consecutive_fail,memorized_flag,updated_at)
-         VALUES (?,?,?,?,?,?,?,?)
-         ON CONFLICT(owner_id,scope,target_id) DO UPDATE SET
-           state=excluded.state, mastery_confidence=excluded.mastery_confidence,
-           consecutive_fail=excluded.consecutive_fail, memorized_flag=excluded.memorized_flag,
-           updated_at=excluded.updated_at`,
+    this.tx(() => {
+      const cur = this.data.review_states.find(
+        (r: ReviewStateRec) => r.owner_id === rec.owner_id && r.scope === rec.scope && r.target_id === rec.target_id,
       )
-      .run(
-        rec.owner_id,
-        rec.scope,
-        rec.target_id,
-        rec.state,
-        rec.mastery_confidence,
-        rec.consecutive_fail,
-        rec.memorized_flag ? 1 : 0,
-        rec.updated_at,
-      )
+      if (cur) Object.assign(cur, rec)
+      else this.data.review_states.push({ ...rec })
+    })
   }
 
   getState(owner_id: string, scope: string, target_id: string): ReviewStateRec | undefined {
-    return this.db
-      .prepare('SELECT * FROM review_states WHERE owner_id=? AND scope=? AND target_id=?')
-      .get(owner_id, scope, target_id) as ReviewStateRec | undefined
+    return this.data.review_states.find(
+      (r: ReviewStateRec) => r.owner_id === owner_id && r.scope === scope && r.target_id === target_id,
+    )
   }
 
   listStates(owner_id: string): ReviewStateRec[] {
-    return this.db.prepare('SELECT * FROM review_states WHERE owner_id=?').all(owner_id) as ReviewStateRec[]
+    return this.data.review_states.filter((r: ReviewStateRec) => r.owner_id === owner_id)
   }
 
   /* ============================== V4：PDF ============================== */
 
   insertPdf(rec: PdfRecordRec) {
-    this.db
-      .prepare(
-        `INSERT OR REPLACE INTO pdf_records
-         (pdf_id,owner_id,kind,scope_json,status,url,pages,bytes,content_hash,template_version,render_version,data_version,generated_at,error)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .run(
-        rec.pdf_id,
-        rec.owner_id,
-        rec.kind,
-        JSON.stringify(rec.scope),
-        rec.status,
-        rec.url,
-        rec.pages,
-        rec.bytes,
-        rec.content_hash,
-        rec.template_version,
-        rec.render_version,
-        rec.data_version,
-        rec.generated_at,
-        rec.error,
-      )
+    this.tx(() => {
+      const i = this.data.pdf_records.findIndex((r: PdfRecordRec) => r.pdf_id === rec.pdf_id)
+      if (i >= 0) this.data.pdf_records[i] = { ...rec }
+      else this.data.pdf_records.push({ ...rec })
+    })
   }
 
   getPdf(pdf_id: string, owner_id: string): PdfRecordRec | undefined {
-    const r = this.db.prepare('SELECT * FROM pdf_records WHERE pdf_id=? AND owner_id=?').get(pdf_id, owner_id) as any
-    if (!r) return undefined
-    return { ...r, scope: JSON.parse(r.scope_json) }
+    return this.data.pdf_records.find((r: PdfRecordRec) => r.pdf_id === pdf_id && r.owner_id === owner_id)
   }
 
   findPdfByHash(owner_id: string, content_hash: string): PdfRecordRec | undefined {
-    const r = this.db
-      .prepare('SELECT * FROM pdf_records WHERE owner_id=? AND content_hash=? AND status=? ORDER BY generated_at DESC LIMIT 1')
-      .get(owner_id, content_hash, 'ok') as any
-    return r ? { ...r, scope: JSON.parse(r.scope_json) } : undefined
+    return this.data.pdf_records
+      .filter((r: PdfRecordRec) => r.owner_id === owner_id && r.content_hash === content_hash && r.status === 'ok')
+      .sort((a: PdfRecordRec, b: PdfRecordRec) => b.generated_at.localeCompare(a.generated_at))[0]
   }
 
   listPdfs(owner_id: string): PdfRecordRec[] {
-    const rows = this.db
-      .prepare('SELECT * FROM pdf_records WHERE owner_id=? ORDER BY generated_at DESC LIMIT 50')
-      .all(owner_id) as any[]
-    return rows.map((r) => ({ ...r, scope: JSON.parse(r.scope_json) }))
+    return this.data.pdf_records
+      .filter((r: PdfRecordRec) => r.owner_id === owner_id)
+      .sort((a: PdfRecordRec, b: PdfRecordRec) => b.generated_at.localeCompare(a.generated_at))
+      .slice(0, 50)
   }
 
   /* ============================= V4：批量导入 ============================= */
 
   insertBatch(b: BatchRec) {
-    this.db
-      .prepare(
-        'INSERT INTO batches (batch_id,owner_id,source_type,page_count,status,payload_json,created_at) VALUES (?,?,?,?,?,?,?)',
-      )
-      .run(b.batch_id, b.owner_id, b.source_type, b.page_count, b.status, JSON.stringify(b.payload), b.created_at)
+    this.tx(() => this.data.batches.push({ ...b }))
   }
 
   updateBatch(batch_id: string, patch: { status?: string; payload?: any; page_count?: number }) {
     const cur = this.getBatch(batch_id, '')
     if (!cur) return
-    this.db
-      .prepare('UPDATE batches SET status=?, page_count=?, payload_json=? WHERE batch_id=?')
-      .run(patch.status ?? cur.status, patch.page_count ?? cur.page_count, JSON.stringify(patch.payload ?? cur.payload), batch_id)
+    this.tx(() => {
+      cur.status = patch.status ?? cur.status
+      cur.page_count = patch.page_count ?? cur.page_count
+      cur.payload = patch.payload ?? cur.payload
+    })
   }
 
   getBatch(batch_id: string, owner_id: string): BatchRec | undefined {
-    const r = owner_id
-      ? (this.db.prepare('SELECT * FROM batches WHERE batch_id=? AND owner_id=?').get(batch_id, owner_id) as any)
-      : (this.db.prepare('SELECT * FROM batches WHERE batch_id=?').get(batch_id) as any)
-    return r ? { ...r, payload: JSON.parse(r.payload_json) } : undefined
+    return this.data.batches.find((r: BatchRec) => r.batch_id === batch_id && (owner_id ? r.owner_id === owner_id : true))
   }
 
   insertCandidate(c: BatchCandidateRec) {
-    this.db
-      .prepare(
-        `INSERT INTO batch_candidates
-         (cand_id,batch_id,owner_id,page_idx,bbox_json,question_no,stem_text,stem_hash,dup_of,ocr_conf,kg_json,state,question_id,created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      )
-      .run(
-        c.cand_id,
-        c.batch_id,
-        c.owner_id,
-        c.page_idx,
-        JSON.stringify(c.bbox),
-        c.question_no,
-        c.stem_text,
-        c.stem_hash,
-        c.dup_of,
-        c.ocr_conf,
-        JSON.stringify(c.kg),
-        c.state,
-        c.question_id,
-        c.created_at,
-      )
+    this.tx(() => this.data.batch_candidates.push({ ...c }))
   }
 
   listCandidates(batch_id: string): BatchCandidateRec[] {
-    const rows = this.db
-      .prepare('SELECT * FROM batch_candidates WHERE batch_id=? ORDER BY page_idx ASC, created_at ASC')
-      .all(batch_id) as any[]
-    return rows.map((r) => ({ ...r, bbox: JSON.parse(r.bbox_json), kg: JSON.parse(r.kg_json) }))
+    return this.data.batch_candidates
+      .filter((r: BatchCandidateRec) => r.batch_id === batch_id)
+      .sort((a: BatchCandidateRec, b: BatchCandidateRec) => a.page_idx - b.page_idx || a.created_at.localeCompare(b.created_at))
   }
 
   updateCandidate(cand_id: string, patch: Partial<BatchCandidateRec>) {
-    const cur = this.db.prepare('SELECT * FROM batch_candidates WHERE cand_id=?').get(cand_id) as any
+    const cur = this.byId(this.data.batch_candidates, 'cand_id', cand_id)
     if (!cur) return
-    this.db
-      .prepare('UPDATE batch_candidates SET state=?, question_id=? WHERE cand_id=?')
-      .run(patch.state ?? cur.state, patch.question_id ?? cur.question_id, cand_id)
+    this.tx(() => Object.assign(cur, { state: patch.state ?? cur.state, question_id: patch.question_id ?? cur.question_id }))
   }
 }
 
 /* --------------------------------- 工具函数 -------------------------------- */
+
+function nowIso(): string {
+  return new Date().toISOString()
+}
 
 export function hashPassword(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 32).toString('hex')
