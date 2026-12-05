@@ -21,6 +21,7 @@ import asrRoutes from './routes/asr'
 ensureDirs()
 repo.seedDemoUser()
 
+const BP = env.basePath === '/' ? '' : env.basePath
 const app = Fastify({
   logger,
   bodyLimit: 16 * 1024 * 1024,
@@ -33,7 +34,7 @@ await app.register(multipart, { limits: { fileSize: 12 * 1024 * 1024, files: 1 }
 // 演示样本图片（公开资源，不含用户数据）
 await app.register(fastifyStatic, {
   root: PUBLIC_SAMPLE_DIR,
-  prefix: '/samples/',
+  prefix: BP + '/samples/',
   decorateReply: false,
   cacheControl: true,
   maxAge: '1h',
@@ -45,11 +46,11 @@ const webDist = fs.existsSync(path.join(standaloneWeb, 'index.html')) ? standalo
 if (fs.existsSync(webDist)) {
   await app.register(fastifyStatic, {
     root: webDist,
-    prefix: '/',
+    prefix: BP + '/',
     decorateReply: false,
   })
   app.setNotFoundHandler((req, reply) => {
-    if (req.url.startsWith('/api') || req.url.startsWith('/samples')) {
+    if (req.url.startsWith(BP + '/api') || req.url.startsWith(BP + '/samples')) {
       reply.code(404).send({ error: { code: 'NOT_FOUND', message: '接口不存在' } })
       return
     }
@@ -72,17 +73,17 @@ app.setErrorHandler((error, _req, reply) => {
   reply.code(500).send({ error: { code: 'INTERNAL', message: '服务内部错误，请重试' } })
 })
 
-await app.register(authRoutes)
-await app.register(metaRoutes)
-await app.register(flowRoutes)
-await app.register(recordRoutes)
-await app.register(modelRoutes)
-await app.register(reviewRoutes)
-await app.register(feynmanRoutes)
-await app.register(ledgerRoutes)
-await app.register(asrRoutes)
+await app.register(authRoutes, { prefix: BP })
+await app.register(metaRoutes, { prefix: BP })
+await app.register(flowRoutes, { prefix: BP })
+await app.register(recordRoutes, { prefix: BP })
+await app.register(modelRoutes, { prefix: BP })
+await app.register(reviewRoutes, { prefix: BP })
+await app.register(feynmanRoutes, { prefix: BP })
+await app.register(ledgerRoutes, { prefix: BP })
+await app.register(asrRoutes, { prefix: BP })
 
-app.get('/api/health', async () => ({
+app.get(BP + '/api/health', async () => ({
   ok: true,
   mode: effectiveMode,
   storage: 'json',

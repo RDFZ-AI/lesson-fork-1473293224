@@ -16,9 +16,22 @@ function str(v: string | undefined, fallback = ''): string {
   return (v ?? fallback).trim()
 }
 
+function normalizeBase(v: string): string {
+  const t = ('/' + v.trim() + '/').replace(/\/+/g, '/')
+  return t === '/' ? '/' : t.replace(/\/$/, '')
+}
+
+/** HOSTNAME 仅在显式给出可绑定地址时生效；容器默认主机名不参与，保证默认 127.0.0.1 */
+function resolveHost(): string {
+  const hn = str(process.env.HOSTNAME)
+  const bindable = hn === 'localhost' || hn === '::' || hn === '::1' || /^(\d{1,3}\.){3}\d{1,3}$/.test(hn)
+  return (bindable ? hn : '') || str(process.env.HOST, '127.0.0.1')
+}
+
 export const env = {
-  port: Number(str(process.env.PORT, '8787')),
-  host: str(process.env.HOST, '127.0.0.1'),
+  port: Number(str(process.env.PORT, '8790')) || 8790,
+  host: resolveHost(),
+  basePath: normalizeBase(str(process.env.BASE_PATH, '/')),
   dataDir: path.resolve(APP_ROOT, str(process.env.DATA_DIR, 'data')),
   jwtSecret: str(process.env.JWT_SECRET) || 'dev-only-insecure-secret-please-change',
   providerMode: (str(process.env.PROVIDER_MODE, 'auto') || 'auto') as 'auto' | 'mock' | 'live',

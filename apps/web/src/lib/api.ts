@@ -30,6 +30,9 @@ export interface PublicUser {
   display_name: string
 }
 
+const API_BASE = (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+const apiPath = (p: string) => API_BASE + p
+
 const ACCESS_KEY = 'cuoti.access'
 const REFRESH_KEY = 'cuoti.refresh'
 
@@ -77,7 +80,7 @@ async function parseError(res: Response): Promise<ApiError> {
 async function tryRefresh(): Promise<boolean> {
   if (!refreshToken) return false
   try {
-    const res = await fetch('/api/auth/refresh', {
+    const res = await fetch(apiPath('/api/auth/refresh'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
@@ -92,7 +95,7 @@ async function tryRefresh(): Promise<boolean> {
 }
 
 export async function loginWithPassword(email: string, password: string): Promise<PublicUser> {
-  const res = await fetch('/api/auth/login', {
+  const res = await fetch(apiPath('/api/auth/login'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email, password }),
@@ -106,7 +109,7 @@ export async function registerAccount(
   password: string,
   display_name: string,
 ): Promise<PublicUser> {
-  const res = await fetch('/api/auth/register', {
+  const res = await fetch(apiPath('/api/auth/register'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email, password, display_name }),
@@ -125,13 +128,13 @@ export async function loginDemo(): Promise<PublicUser> {
  */
 export async function restoreSession(): Promise<PublicUser | null> {
   if (!accessToken) return null
-  const me = await fetch('/api/auth/me', { headers: { authorization: `Bearer ${accessToken}` } })
+  const me = await fetch(apiPath('/api/auth/me'), { headers: { authorization: `Bearer ${accessToken}` } })
   if (me.ok) {
     const data = await me.json()
     return data.user as PublicUser
   }
   if (await tryRefresh()) {
-    const retry = await fetch('/api/auth/me', { headers: { authorization: `Bearer ${accessToken}` } })
+    const retry = await fetch(apiPath('/api/auth/me'), { headers: { authorization: `Bearer ${accessToken}` } })
     if (retry.ok) return ((await retry.json()).user ?? null) as PublicUser | null
   }
   logout()
@@ -143,7 +146,7 @@ export async function request<T>(path: string, init: RequestInit = {}, retried =
   if (accessToken) headers.set('authorization', `Bearer ${accessToken}`)
   if (init.body && !(init.body instanceof FormData)) headers.set('content-type', 'application/json')
 
-  const res = await fetch(`/api${path}`, { ...init, headers })
+  const res = await fetch(apiPath(`/api${path}`), { ...init, headers })
 
   if (res.status === 401 && !retried) {
     if (await tryRefresh()) return request<T>(path, init, true)
@@ -177,7 +180,7 @@ export const api = {
 
         const xhr = new XMLHttpRequest()
         const url = opts.sampleId ? `/api/uploads?sample_id=${encodeURIComponent(opts.sampleId)}` : '/api/uploads'
-        xhr.open('POST', url)
+        xhr.open('POST', apiPath(url))
         if (accessToken) xhr.setRequestHeader('authorization', `Bearer ${accessToken}`)
         xhr.upload.onprogress = (e) => {
           if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100))

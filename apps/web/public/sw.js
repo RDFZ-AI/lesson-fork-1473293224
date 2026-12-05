@@ -1,6 +1,6 @@
 /* 仅缓存应用外壳；/api 请求一律绕过缓存，避免把批改结果写进离线包 */
 const CACHE = 'cuoti-shell-v1'
-const SHELL = ['/', '/index.html', '/manifest.webmanifest']
+const SHELL = ['./', './index.html', './manifest.webmanifest']
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => undefined))
