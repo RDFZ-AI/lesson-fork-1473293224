@@ -2,6 +2,23 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.0] - 2026-12-05
+
+### 变更
+
+- 存储层由 SQLite 改为 JSON 文件：全量内存 + 临时文件原子改名；多记录写操作单批次落盘，保持原有同步接口不变。
+- 移除 `better-sqlite3` 及建表 SQL，运行时依赖全部为纯 JS 或官方预编译二进制。
+- 构建改为 `tsc + tsc-alias`：一次 `pnpm run build` 产出前端静态目录与独立后台包 `build/server/`，可在源码树外 `node dist/index.js` 启动。
+- 包管理迁移到 pnpm workspaces；CI 改为 `pnpm install --frozen-lockfile`。
+- 新增 `BASE_PATH` 部署基址，联动 Vite base、Fastify 前缀、前端 API、静态资源、manifest 与 Service Worker。
+- `PORT` 默认 8790；`HOSTNAME` 作为 `HOST` 别名（仅显式可绑定地址生效）。
+- 新增 `scripts/export-sqlite-to-json.mjs`，只读导出旧库，支持一次迁移。
+
+### 校验
+
+- `typecheck`、`build`、`check:secrets`、`test:e2e`、`test:users`、`test:errors`、`test:v4`、`test:ui` 全部通过。
+- 独立后台包在 `/v4` 基址下验证：health、页面、assets、manifest、样本图均 200。
+
 ## [0.3.0] - 2026-11-29
 
 ### 新增

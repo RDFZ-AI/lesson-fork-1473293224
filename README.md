@@ -2,9 +2,11 @@
 
 > 拍一张错题照片，走完「识别 → 确认 → 定位 → 诊断 → 复习 → 重讲」的完整闭环。
 
-[![version](https://img.shields.io/badge/version-0.3.0-8a4b2a)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.4.0-8a4b2a)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-2f6f4e)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A520-3c6e9f)](package.json)
+
+**当前版本：V0.4**（JSON 存储 + pnpm + 独立后台包 + 部署基址）
 
 面向高中理科错题的 Web 应用。核心不是"给答案"，而是把一道错题拆成可追溯的步骤，定位**第一处偏离标准解的步骤**，再通过间隔复习与费曼式重讲验证是否真的掌握。
 
@@ -19,7 +21,19 @@
 
 在此之上补齐了 **⑤ 艾宾浩斯复习**、**⑥ 费曼两轮重讲**、**⑮ 错题台账**，形成可回访的学习闭环。
 
-### 设计约束
+## 使用场景
+
+| 场景 | 用法 |
+|---|---|
+| 日常错题整理 | 手机拍一张错题，完成识别与确认，自动进入复习队列 |
+| 考前复盘 | 台账按错因/掌握态筛选，优先处理「待加强」与逾期题 |
+| 口头检验 | 在批改页点「讲给同学听」，用两轮费曼重讲验证是否真懂 |
+| 错因统计 | 按七类错因查看分布，定位高频失误类型（如公式误用、跳步） |
+| 私有化部署 | 构建独立后台包，放到校内服务器/子目录，模型密钥只留在服务端 |
+
+适合高中理科（当前题库聚焦数学的指数/对数）单题深度处理；不适合整卷扫描、题库管理后台等批量场景。
+
+## 设计约束
 
 - **不确定即标注**：低置信、未检索到、无法判定都是合法输出；证据不足时给依据、不下结论。
 - **不编造**：无判据的节点标 `no_rubric`；题库未命中时标 `provenance`，不伪装成官方解析。
@@ -46,6 +60,17 @@
 | PWA | 应用外壳缓存 | Service Worker 只缓存静态外壳，`/api` 一律绕过 |
 
 **尚未实现**：⑦ PDF 归档、⑭ 整卷批量导入、双路检索互校、家长/学生多档案、F1 跨端同步（协议依赖 `questions` 表与可吊销 refresh，见「已知限制」）。对应入口在界面中置灰，不以静态页充数。
+
+## v0.4 平台接入改造
+
+| 项 | 变化 |
+|---|---|
+| 存储 | SQLite → JSON 文件（`data/db.json`）：全量内存 + 临时文件原子改名；判题回写、复习重置等多记录操作单批次落盘 |
+| 依赖 | 移除 `better-sqlite3` 原生模块；运行时依赖全部为纯 JS 或官方预编译（sharp） |
+| 构建 | `pnpm run build` 一次产出前端静态目录与独立后台包 `build/server/`；后台由 tsc 编译，源码树外 `node` 可启动 |
+| 包管理 | npm workspaces → pnpm workspaces；CI 使用 `pnpm install --frozen-lockfile` |
+| 配置 | `PORT` 默认 8790；`HOSTNAME` 作为 `HOST` 别名（仅可绑定地址生效）；`BASE_PATH` 联动页面、API、静态资源与 PWA |
+| 迁移 | `scripts/export-sqlite-to-json.mjs` 只读导出旧库，原 `app.db` 保留 |
 
 ## v0.3 迭代内容（F2 / F3）
 
@@ -90,7 +115,7 @@ F3 的多页连续拍摄需要 ⑭ 批量导入承载；在 ⑭ 落地前，取�
 ```bash
 git clone git@github.com:john-BJ/-.git cuoti-feynman
 cd cuoti-feynman
-ppnpm install --frozen-lockfile                 # 严格按锁文件安装
+pnpm install --frozen-lockfile                 # 严格按锁文件安装
 cp .env.example .env   # 不填密钥则自动进入演示模式
 pnpm run dev            # 前端 5173 + BFF 8790
 ```
@@ -121,7 +146,18 @@ pnpm install --prod
 node dist/index.js        # 只读运行时依赖，不依赖源码树
 ```
 
-子目录部署：`BASE_PATH=/v4 pnpm run build`，启动时同样设置 `BASE_PATH`；Nginx 参考 `nginx/routes.conf`。
+子目录部署：构建与启动使用同一个 `BASE_PATH`，Nginx 参考 `nginx/routes.conf`。
+
+```bash
+# Linux / macOS
+BASE_PATH=/v4 pnpm run build && BASE_PATH=/v4 pnpm start
+
+# Windows PowerShell
+$env:BASE_PATH='v4'; pnpm run build; pnpm start
+
+# Git Bash 不要写前导斜杠（会被转成 Windows 路径）
+BASE_PATH=v4 pnpm run build && BASE_PATH=v4 pnpm start
+```
 
 ### SQLite → JSON 导出（一次性）
 
@@ -173,7 +209,7 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 │   │       ├── merge/          # 双通道互校
 │   │       ├── modules/        # 等价判定、判题、费曼、OCR 适配
 │   │       ├── routes/         # auth / flow / records / review / feynman / ledger / asr / models / meta
-│   │       └── store/          # SQLite 访问层
+│   │       └── store/          # JSON 存储访问层（保持原同步接口）
 │   └── web/                    # React SPA
 │       ├── public/             # favicon、manifest、Service Worker
 │       └── src/
@@ -182,15 +218,18 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 │           ├── pages/          # 登录 / 上传 / 识别 / 确认 / 批改 / 台账 / 复习 / 费曼
 │           ├── store/          # 流程状态机
 │           └── styles/         # 设计变量、页面样式、断点规范
+├── build/server/               # 构建产物（gitignore）：独立后台包
 ├── docs/                       # 设计与验证文档 + 截图
 ├── nginx/routes.conf           # / 与 /v4/ 灰度分流、/api 反代
-├── scripts/                    # 样本生成、端到端与 UI 走查、OCR 验证
+├── scripts/                    # 样本生成、端到端与 UI 走查、OCR 验证、数据导出
 ├── .env.example
 ├── .github/workflows/ci.yml
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md
 ├── LICENSE
-└── package.json                # npm workspaces 根
+├── package.json                # pnpm workspaces 根
+├── pnpm-workspace.yaml
+└── pnpm-lock.yaml
 ```
 
 ## 环境变量
@@ -200,7 +239,7 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 | `PORT` / `HOST` | `8790` / `127.0.0.1` | 服务监听地址 |
 | `HOSTNAME` | 空 | `HOST` 的别名；仅当值为可绑定地址（`0.0.0.0` 等）时优先，容器默认主机名不参与 |
 | `BASE_PATH` | `/` | 部署基址；同时驱动 Vite base、API 前缀、静态资源与 PWA scope |
-| `DATA_DIR` | `data` | SQLite、上传原图、任务快照 |
+| `DATA_DIR` | `data` | JSON 数据库、上传原图、任务快照 |
 | `JWT_SECRET` | 空 | 生产必须设置 |
 | `PROVIDER_MODE` | `auto` | `auto` / `mock` / `live` |
 | `LLM_TIMEOUT_SEC` | `120` | 文本/视觉模型超时 |
@@ -211,6 +250,19 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 | `MODEL_ASR` | `XingChenAGI/XingChenASR-V3.2-Ultra` | 语音转写 |
 | `MODEL_EXAM_POLICY` | `block` | 真题不送生成式模型 |
 | `FEYNMAN_TEMPLATE_VERSION` | `feynman-tpl-2.0.0` | 与问句一起落库 |
+
+配置示例（本地演示模式，不调用模型）：
+
+```dotenv
+PORT=8790
+HOST=127.0.0.1
+DATA_DIR=data
+BASE_PATH=/
+PROVIDER_MODE=mock
+JWT_SECRET=dev-only-change-me
+```
+
+接入真实模型时至少补 `SILICONFLOW_KEY_OCR`、`SILICONFLOW_KEY_DEEPSEEK`、`ZHIPU_KEY_GLM`；子目录部署再加 `BASE_PATH=/v4`。
 
 完整模板见 [`.env.example`](.env.example)。密钥只从服务端读取，`pnpm run check:secrets` 会扫描构建产物。
 
@@ -229,7 +281,7 @@ pnpm run test:v4        # 台账 + 费曼两轮
 pnpm run test:ocr       # OCR 准确率、耗时、退化率与异常态
 ```
 
-CI（GitHub Actions）在每次 push / PR 时执行 `ppnpm install --frozen-lockfile → typecheck → build → check:secrets`；需要模型密钥的用例不在 CI 中运行。
+CI（GitHub Actions）在每次 push / PR 时执行 `pnpm install --frozen-lockfile → typecheck → build → check:secrets`；需要模型密钥的用例不在 CI 中运行。
 
 ## 已知限制
 
@@ -244,6 +296,7 @@ CI（GitHub Actions）在每次 push / PR 时执行 `ppnpm install --frozen-lock
 ## 文档
 
 - [费曼追问模板](docs/feynman-templates.md)：T0–T5 模板、槽位与术语闸门
+- [题库数据规范](docs/question-bank-data-spec.md)：字段、枚举、命名与批量生成校验规则
 - [OCR 通道超时排查](docs/ocr-channel-timeout-analysis.md)：PaddleOCR-VL 时延取证（历史）
 - [OCR 模型替换验证](docs/ocr-replacement-verification.md)：准确率、性能、风险
 - [变更记录](CHANGELOG.md)
