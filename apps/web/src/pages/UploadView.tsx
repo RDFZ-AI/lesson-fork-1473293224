@@ -3,6 +3,7 @@ import type { FlowApi } from '../store/useFlow'
 import { describeBytes, SHARPNESS_HINT } from '../lib/image'
 import { Badge, Banner, PanelHead, Spinner } from '../components/ui'
 import { CameraCapture, canLiveCapture } from '../features/capture/CameraCapture'
+import { assetUrl } from '../lib/api'
 
 export function UploadView({ flow }: { flow: FlowApi }) {
   const { state } = flow
@@ -189,10 +190,10 @@ export function UploadView({ flow }: { flow: FlowApi }) {
               key={s.sample_id}
               className="sample-card"
               disabled={state.uploading}
-              onClick={() => void flow.pickSample(s.sample_id, s.image_url, state.isExam)}
+              onClick={() => void flow.pickSample(s.sample_id, assetUrl(s.image_url), state.isExam)}
             >
               <div className="thumb">
-                <img src={s.image_url} alt={s.title} loading="lazy" />
+                <img src={assetUrl(s.image_url)} alt={s.title} loading="lazy" />
               </div>
               <div className="meta">
                 <span className="name">{s.title}</span>

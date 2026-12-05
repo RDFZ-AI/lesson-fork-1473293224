@@ -111,7 +111,7 @@ export default async function flowRoutes(app: FastifyInstance) {
       image_id,
       owner_id: user.user_id,
       file: filename,
-      uri: `${env.basePath === '/' ? '' : env.basePath}/api/images/${image_id}`,
+      uri: `/api/images/${image_id}`,
       width,
       height,
       bytes: buf.length,
@@ -139,7 +139,7 @@ export default async function flowRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get((env.basePath === '/' ? '' : env.basePath) + '/api/images/:image_id', async (req, reply) => {
+  app.get('/api/images/:image_id', async (req, reply) => {
     const user = requireUser(req)
     const { image_id } = req.params as { image_id: string }
     const img = repo.getImageOwned(image_id, user.user_id)
@@ -213,7 +213,7 @@ export default async function flowRoutes(app: FastifyInstance) {
 
       const result: RecognizeResult = {
         task_id: ctx.task_id,
-        image_uri: `${env.basePath === '/' ? '' : env.basePath}/api/images/${img.image_id}`,
+        image_uri: `/api/images/${img.image_id}`,
         channel_ocr: { stem: ocr.stem, formulas: ocr.formulas, layout: ocr.layout },
         channel_vision: { steps, removed_marks: vision.removed_marks },
         diff,

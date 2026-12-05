@@ -1,6 +1,6 @@
 /**
  * UI 走查（puppeteer-core + 本机 Edge）
- * 覆盖：登录 → 批改台全流程 → 我的错题 → 设置/模型连接 → 知识脉络；两档视口测横向溢出
+ * 覆盖：登录 → 批改台全流程 → 台账 → 设置/模型连接 → 知识脉络；两档视口测横向溢出
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -169,15 +169,19 @@ async function run(width: number, height: number, tag: string) {
   await wait(400)
   await shot(page, `${tag}-6-derivation`)
 
-  await clickText(page, '我的错题')
-  await page.waitForSelector('.record-card', { timeout: 15000 })
+  await clickText(page, '台账')
+  await page.waitForSelector('.ledger-row', { timeout: 15000 })
   await page.evaluate(() => window.scrollTo(0, 0))
   await wait(300)
   await measure(page, `${tag} records`)
   await shot(page, `${tag}-7-records`)
 
-  await page.evaluate(() => (document.querySelector('.record-card') as HTMLButtonElement).click())
-  await page.waitForSelector('.modal-card', { timeout: 10000 })
+  await page.evaluate(() => {
+    const row = document.querySelector('.ledger-row') as HTMLElement
+    const btn = Array.from(row.querySelectorAll('button')).find((b) => (b.textContent || '').includes('详情'))
+    ;(btn as HTMLButtonElement).click()
+  })
+  await page.waitForSelector('.chat', { timeout: 10000 })
   await wait(500)
   await shot(page, `${tag}-8-record-detail`)
   await page.keyboard.press('Escape')

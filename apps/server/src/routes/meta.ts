@@ -16,7 +16,7 @@ export default async function metaRoutes(app: FastifyInstance) {
       sample_id: s.sample_id,
       title: s.title,
       tag: s.tag,
-      image_url: `${env.basePath === '/' ? '' : env.basePath}/samples/${s.image_file}`,
+      image_url: `/samples/${s.image_file}`,
       question_id: s.question_id,
     })),
     bank: {

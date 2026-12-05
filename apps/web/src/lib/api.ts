@@ -366,7 +366,9 @@ export async function pollTask(
   }
 }
 
+export const assetUrl = (u: string) => API_BASE + u
+
 export function imageUrl(image_uri: string): string {
   const sep = image_uri.includes('?') ? '&' : '?'
-  return `${image_uri}${sep}token=${encodeURIComponent(accessToken)}`
+  return `${API_BASE}${image_uri}${sep}token=${encodeURIComponent(accessToken)}`
 }
