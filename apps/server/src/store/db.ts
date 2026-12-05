@@ -445,8 +445,13 @@ class Repo {
     return r ? { task_id: r.task_id, confirm_id: r.confirm_id, owner_id: r.owner_id, result: r.result, derivation: r.derivation, created_at: r.created_at } : undefined
   }
 
+  findGradingByConfirm(confirm_id: string, owner_id: string): GradingRec | undefined {
+    const r = this.data.gradings.find((g: any) => g.confirm_id === confirm_id && g.owner_id === owner_id)
+    return r ? { task_id: r.task_id, confirm_id: r.confirm_id, owner_id: r.owner_id, result: r.result, derivation: r.derivation, created_at: r.created_at } : undefined
+  }
+
   listGradings(owner_id: string, opts: { labels?: string[]; overall?: string; limit?: number } = {}): RecordSummary[] {
-    const limit = Math.min(100, opts.limit ?? 50)
+    const limit = Math.min(10000, opts.limit ?? 50)
     return this.data.gradings
       .filter((r: any) => r.owner_id === owner_id)
       .filter((r: any) => (opts.labels?.length ? opts.labels.includes(r.primary_label) : true))

@@ -180,7 +180,7 @@ export interface StandardSolution {
 export interface Question {
   question_id: string
   subject: 'math'
-  topic: 'exponential' | 'logarithm'
+  topic: Topic
   chapter: string
   stem: string // 含 $...$ 的富文本
   stem_plain: string // 供试卷图渲染的纯文本（支持 ^{} _{}）
@@ -188,8 +188,37 @@ export interface Question {
   standard_solution: StandardSolution
   full_derivation: { text: string; latex: string | null }[]
   difficulty: 1 | 2 | 3
-  source: { type: 'self_built'; url: null; license_note: string }
+  source: { type: 'self_built' | 'textbook' | 'exam' | 'other'; url: string | null; license_note: string }
+  /* 题库规范 v1.1 扩展字段（可选，导入器原样落库；站点逻辑不依赖） */
+  question_type?: 'single_choice' | 'multi_choice' | 'fill_blank' | 'solution' | 'true_false'
+  options?: { key: string; text: string }[]
+  figures?: { url: string; alt: string; caption?: string }[]
+  analysis?: string
+  error_labels?: ErrorLabel[]
+  tags?: string[]
+  is_exam_question?: boolean
+  review_status?: 'new' | 'learning' | 'reviewing' | 'mastered'
+  created_at?: string
+  updated_at?: string
 }
+
+/** 题库规范 v1.1 §4.4：一个 topic 对应讲义一个连续单元 */
+export type Topic =
+  | 'bridging'
+  | 'set'
+  | 'logic'
+  | 'quadratic'
+  | 'mean-inequality'
+  | 'function-concept'
+  | 'function-range'
+  | 'monotonicity'
+  | 'parity'
+  | 'power-function'
+  | 'exponential'
+  | 'logarithm'
+  | 'vector'
+  | 'triangle'
+  | 'solid-geometry'
 
 export interface LocateResult {
   hit: boolean

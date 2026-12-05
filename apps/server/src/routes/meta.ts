@@ -26,8 +26,8 @@ export default async function metaRoutes(app: FastifyInstance) {
     },
     /** 范围外功能显式声明关闭，前端据此置灰入口 */
     features: {
-      review_scheduling: false,
-      feynman_followup: false,
+      review_scheduling: true,
+      feynman_followup: true,
       pdf_archive: false,
       similar_questions: false,
     },

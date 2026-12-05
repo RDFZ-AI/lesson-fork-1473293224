@@ -12,6 +12,15 @@ import { alignSteps } from './align'
 
 const PASS_SCORE = 0.62
 
+/** 归一化比较符，用于严格判定方向；不与相似度阈值混用 */
+function opSeq(v: string): string[] {
+  const t = (v || '')
+    .replace(/\\geq|≥/g, '>=')
+    .replace(/\\leq|≤/g, '<=')
+    .replace(/\\neq|≠/g, '!=')
+  return t.match(/>=|<=|!=|[<>=]/g) ?? []
+}
+
 export interface OracleLike {
   node_id: string
   step: number | null
@@ -147,6 +156,11 @@ export function gradeConfirmed(input: GradeInput): GradeResult {
     }
     const s = steps[si]
     const score = al.nodeScore[i]
+    const so = opSeq(s.latex ?? s.text ?? '')
+    const to = opSeq(node.formula ?? '')
+    if (so.length && to.length && so.join('') !== to.join('')) {
+      return { node, verdict: 'wrong', stepIdx: s.idx, evidence: '比较符号方向与标准解不一致', score: 0.2, byOracle: false }
+    }
     return {
       node,
       verdict: score >= PASS_SCORE ? 'correct' : 'partial',
@@ -164,6 +178,17 @@ export function gradeConfirmed(input: GradeInput): GradeResult {
     verdict: j.verdict,
     evidence: j.evidence,
   }))
+
+  // 结论一致性：末步方向与标准答案不一致时，不得判全对
+  const finalStep = steps[steps.length - 1]
+  const stdOps = opSeq(input.answer)
+  const stuOps = opSeq(finalStep?.latex ?? finalStep?.text ?? '')
+  if (judgements.every((j) => j.verdict === 'correct') && stdOps.length && stuOps.length && stdOps.join('') !== stuOps.join('')) {
+    const last = judgements[judgements.length - 1]
+    last.verdict = 'wrong'
+    last.score = 0.2
+    last.evidence = '最终结论的比较方向与标准答案不一致'
+  }
 
   const firstBad = judgements.findIndex((j) => j.verdict !== 'correct')
   const allCorrect = firstBad === -1

@@ -119,7 +119,7 @@ export function LedgerView({
               <div className="ledger-main">
                 <div className="ledger-top">
                   <Badge tone={st.tone}>{st.label}</Badge>
-                  {r.primary_label ? <Badge tone="accent">{r.primary_label}</Badge> : <Badge tone="neutral">未判定</Badge>}
+                  {r.primary_label && <Badge tone="accent">{r.primary_label}</Badge>}
                   {r.overdue && <Badge tone="err">逾期</Badge>}
                   <span className="hint" style={{ marginLeft: 'auto' }}>
                     {new Date(r.created_at).toLocaleDateString('zh-CN')} · {r.short_id}

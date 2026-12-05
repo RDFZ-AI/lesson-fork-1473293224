@@ -58,7 +58,7 @@ export function LoginView({ onAuthed }: { onAuthed: (u: PublicUser) => void }) {
           <span className="brand-mark">错</span>
           <div>
             <h1>错题本 · 费曼融合</h1>
-            <p className="hint">首次错题闭环 MVP</p>
+            <p className="hint">错题 × 费曼融合</p>
           </div>
         </div>
 
@@ -165,10 +165,10 @@ export function LoginView({ onAuthed }: { onAuthed: (u: PublicUser) => void }) {
               <i className="dot" />
               {meta ? (meta.is_mock ? '演示模式' : '真实模型') : '连接中'}
             </span>
-            <span className="hint">数据库：SQLite · 多用户隔离</span>
+            <span className="hint">存储：本地 JSON · 多用户隔离</span>
           </div>
           <p className="hint" style={{ marginTop: 8 }}>
-            本轮范围只到「首次批改」，复习调度、费曼追问、PDF 归档均未开放。
+            已实现 ①–⑥ 与错题台账；PDF 归档与整卷导入暂未开放。
           </p>
         </div>
       </aside>

@@ -58,7 +58,7 @@ export function SettingsPanel({
         <section>
           <div className="spread" style={{ marginBottom: 8 }}>
             <div className="field-label" style={{ margin: 0 }}>
-              模型连接（三通道）
+              模型连接（五通道）
             </div>
             <button className="btn btn-sm" onClick={() => void test()} disabled={busy}>
               {busy ? <Spinner /> : null}

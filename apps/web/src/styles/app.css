@@ -1578,6 +1578,21 @@ input.field.latex {
   line-height: 1.9;
 }
 
+/* 选择题选项：两列，窄屏单列 */
+.q-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 18px;
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.8;
+}
+@media (max-width: 640px) {
+  .q-options {
+    grid-template-columns: 1fr;
+  }
+}
+
 .q-solution {
   border-top: 1px dashed var(--line);
   padding-top: 10px;
@@ -2350,3 +2365,11 @@ input.field.latex {
   .camera-modal { width: 100vw; height: 100dvh; border-radius: 0; padding: 8px; display: flex; flex-direction: column; }
   .camera-stage { flex: 1; aspect-ratio: auto; }
 }
+
+.q-figure { margin: 10px 0 4px; }
+.q-figure img { max-width: 100%; border: 1px solid var(--line, #e5e7eb); border-radius: 8px; background: #fff; }
+.q-figure figcaption { font-size: 12px; color: var(--ink-3, #6b7280); margin-top: 4px; }
+
+/* 台账操作横排，主次：详情 > 复做 > 讲给同学听 */
+.ledger-actions { flex-direction: row !important; flex-wrap: wrap; align-items: center; }
+@media (max-width: 767px) { .ledger-actions { gap: 6px; } }

@@ -19,6 +19,11 @@ export interface JudgeResult {
   overall: 'correct' | 'partial' | 'wrong'
 }
 
+function cmpSeq(v: string): string[] {
+  const t = (v || '').replace(/\\geq|≥/g, '>=').replace(/\\leq|≤/g, '<=').replace(/\\neq|≠/g, '!=')
+  return t.match(/>=|<=|!=|[<>=]/g) ?? []
+}
+
 function verdictFromScore(score: number): NodeVerdict {
   if (score >= 0.85) return 'correct'
   if (score >= 0.5) return 'partial'
@@ -52,6 +57,14 @@ export async function judgeNodes(
     const step = steps[si]
     const studentFormula = step.latex ?? ''
     const standardFormula = node.formula ?? ''
+
+    // 比较符方向优先严格判定，避免相似度把 > 与 < 放过
+    const so = cmpSeq(studentFormula)
+    const to = cmpSeq(standardFormula)
+    if (so.length && to.length && so.join('') !== to.join('')) {
+      out[i] = { node_id: node.node_id, verdict: 'wrong', evidence: '比较符号方向与标准解不一致', judge_mode: 'rule' }
+      continue
+    }
 
     // rule：公式等价（字符串 / SymPy）
     if (studentFormula && standardFormula) {

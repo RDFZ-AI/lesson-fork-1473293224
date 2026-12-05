@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { requireUser } from '../auth'
 import { repo } from '../store/db'
-import { err } from '../lib/errors'
+import { ApiError, err } from '../lib/errors'
 import { judgeNodes } from '../modules/judge'
 import { newId, nowIso } from '../lib/util'
 import type { CallTrace } from '../gateway'
@@ -47,16 +47,33 @@ export default async function reviewRoutes(app: FastifyInstance) {
     if (!g || g.owner_id !== user.user_id) throw err.notFound('批改结果')
     const sol = repo.getConfirmation(confirm_id)
     if (!sol || sol.confirmed_by !== user.user_id) throw err.confirmRequired()
+    // 确认结果必须属于本题，避免拿另一题的 confirm_id 串题判分
+    if (sol.task_id !== grade_task_id) {
+      throw new ApiError(409, 'CONFIRM_MISMATCH', '确认结果不属于本题', '请重新拍摄本题后复做')
+    }
 
     const loc = repo.getLocate(sol.confirm_id)
     const nodes = loc?.standard_solution?.nodes ?? []
     if (!nodes.length) throw err.badRequest('该题没有标准解节点，无法分步判题', 'NO_NODES')
 
+    const schedule = repo.getSchedule(grade_task_id)
+    if (schedule && schedule.due_at > nowIso()) {
+      throw new ApiError(409, 'NOT_DUE', '尚未到复习时间', '下次复习：' + schedule.due_at)
+    }
+    // 同一确认只提交一次；重复提交返回上次结果，不新增 attempt、不推进 stage
+    const prev = repo.listAttempts(user.user_id, grade_task_id).find((a) => a.confirm_id === confirm_id)
+    if (prev) {
+      return {
+        grade_task_id, confirm_id, node_judgement: prev.node_judgement, overall: prev.overall,
+        passed: prev.overall === 'correct', stage: schedule?.stage ?? 0,
+        next_due_at: schedule?.due_at ?? null, intervals: INTERVALS, meta: { model_trace: [], idempotent: true },
+      }
+    }
+
     const steps = sol.steps.filter((s) => s.included)
     const trace: CallTrace[] = []
     const judged = await judgeNodes(nodes, steps, { stem: loc?.stem ?? undefined, trace })
 
-    const schedule = repo.getSchedule(grade_task_id)
     const passed = judged.overall === 'correct'
     repo.insertAttempt({
       attempt_id: newId('att'),

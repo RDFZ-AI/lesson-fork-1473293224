@@ -4,7 +4,8 @@ import crypto from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { imageSize } from 'image-size'
 import { requireUser } from '../auth'
-import { UPLOAD_DIR, env } from '../env'
+import { SAMPLES } from '../bank/samples'
+import { PUBLIC_SAMPLE_DIR, UPLOAD_DIR, env } from '../env'
 import { ApiError, err } from '../lib/errors'
 import { newId, nowIso } from '../lib/util'
 import { phashDistance, repo } from '../store/db'
@@ -62,6 +63,16 @@ export default async function flowRoutes(app: FastifyInstance) {
       const q = (req.query as Record<string, unknown> | undefined)?.sample_id
       if (typeof q === 'string' && q) sampleId = q
     }
+    // 样本绑定白名单 + 文件哈希校验，客户端不能任意指定
+    if (sampleId) {
+      const sample = SAMPLES.find((x) => x.sample_id === sampleId)
+      if (!sample) throw err.badRequest('样本不存在', 'BAD_SAMPLE')
+      const samplePath = path.join(PUBLIC_SAMPLE_DIR, sample.image_file)
+      const sampleHash = fs.existsSync(samplePath) ? crypto.createHash('sha256').update(fs.readFileSync(samplePath)).digest('hex') : ''
+      const actual = crypto.createHash('sha256').update(buf).digest('hex')
+      if (!sampleHash || sampleHash !== actual) sampleId = null
+    }
+
     const phashRaw = fields.phash?.value
     const phash = typeof phashRaw === 'string' && /^[0-9a-f]{8,32}$/i.test(phashRaw) ? phashRaw : null
     const isExam = String(fields.is_exam_question?.value ?? 'false') === 'true'
@@ -136,6 +147,7 @@ export default async function flowRoutes(app: FastifyInstance) {
       dedup_hit: false,
       duplicate_of: null,
       sample_id: sampleId,
+      sample_bound: Boolean(sampleId),
     }
   })
 
@@ -370,6 +382,10 @@ export default async function flowRoutes(app: FastifyInstance) {
     if (sol.version !== latest) {
       throw new ApiError(409, 'STALE_CONFIRM', '该确认版本已被新的确认覆盖，请使用最新版本批改')
     }
+
+    // 同一确认幂等：已批改过直接复用 task_id，不重复建单/建复习计划
+    const prev = repo.findGradingByConfirm(sol.confirm_id, user.user_id)
+    if (prev) return { task_id: prev.task_id }
 
     const located = await ensureLocate(sol, user.user_id)
     const standard = located.standard_solution

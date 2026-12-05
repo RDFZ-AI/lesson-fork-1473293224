@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken'
 import type { FastifyRequest } from 'fastify'
 import { env } from './env'
-import { err } from './lib/errors'
+import { ApiError, err } from './lib/errors'
 import { hashPassword, repo } from './store/db'
 import type { PublicUser } from './types'
 
@@ -35,7 +35,7 @@ function decode(token: string, typ: 'access' | 'refresh'): { user_id: string } {
 export function login(email: string, password: string) {
   const user = repo.findUserByEmail(email)
   if (!user || hashPassword(password, user.password_salt) !== user.password_hash) {
-    throw err.badRequest('邮箱或密码不正确', 'BAD_CREDENTIALS')
+    throw new ApiError(401, 'BAD_CREDENTIALS', '邮箱或密码不正确')
   }
   return signTokens(publicUser(user))
 }

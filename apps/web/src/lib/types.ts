@@ -179,13 +179,18 @@ export interface Meta {
 
 export interface Question {
   question_id: string
-  topic: 'exponential' | 'logarithm'
+  topic: string
   chapter: string
   stem: string
   knowledge_points: string[]
   standard_solution: StandardSolution
   difficulty: number
   source: { license_note: string }
+  /* 题库规范 v1.1 扩展字段（可选） */
+  options?: { key: string; text: string }[]
+  figures?: { url: string; alt: string; caption?: string }[]
+  analysis?: string
+  question_type?: string
 }
 
 export interface GraphChapter {

@@ -6,6 +6,25 @@ import type { Question, SubjectGraph } from '../lib/types'
 
 type Tab = 'math' | 'physics' | 'bank'
 
+/** 题库规范 v1.1 §4.4 专题标签 */
+const TOPIC_LABEL: Record<string, string> = {
+  bridging: '初高衔接',
+  set: '集合',
+  logic: '逻辑用语',
+  quadratic: '三个二次',
+  'mean-inequality': '均值不等式',
+  'function-concept': '函数定义',
+  'function-range': '值域',
+  monotonicity: '单调性',
+  parity: '奇偶性',
+  'power-function': '幂函数',
+  exponential: '指数函数',
+  logarithm: '对数函数',
+  vector: '平面向量',
+  triangle: '解三角形',
+  'solid-geometry': '立体几何',
+}
+
 export function BankView() {
   const [tab, setTab] = useState<Tab>('math')
   const [graph, setGraph] = useState<Record<string, SubjectGraph>>({})
@@ -105,8 +124,9 @@ export function BankView() {
       {tab === 'bank' && (
         <>
           <Banner tone="info">
-            8 道自编仿真题（指数 4 / 对数 4），带标准解节点与易错标签。题库内容只作溯源印证，
-            不整段复制外部资料，也不含真题原文。
+            {questions?.length ?? 0} 道题（指数 {questions?.filter((q) => q.topic === 'exponential').length ?? 0} / 对数{' '}
+            {questions?.filter((q) => q.topic === 'logarithm').length ?? 0}），带标准解节点、易错标签与完整推导。
+            题库内容只作溯源印证。
           </Banner>
           {questions?.map((q) => (
             <div key={q.question_id} className="q-card">
@@ -114,7 +134,7 @@ export function BankView() {
                 <span className="qid">{q.question_id}</span>
                 <div className="row">
                   <Badge tone={q.topic === 'exponential' ? 'accent' : 'info'}>
-                    {q.topic === 'exponential' ? '指数函数' : '对数函数'}
+                    {TOPIC_LABEL[q.topic] ?? q.topic}
                   </Badge>
                   <Badge tone="neutral">难度 {'★'.repeat(q.difficulty)}</Badge>
                 </div>
@@ -122,6 +142,21 @@ export function BankView() {
               <div className="q-stem">
                 <RichText text={q.stem} />
               </div>
+              {q.figures?.map((f, i) => (
+                <figure key={i} className="q-figure">
+                  <img src={f.url} alt={f.alt} loading="lazy" />
+                  {f.caption && <figcaption>{f.caption}</figcaption>}
+                </figure>
+              ))}
+              {q.options && q.options.length > 0 && (
+                <div className="q-options">
+                  {q.options.map((o) => (
+                    <div key={o.key}>
+                      <b>{o.key}.</b> <RichText text={o.text} />
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="q-solution">
                 <div className="hint" style={{ marginBottom: 6 }}>
                   方法：{q.standard_solution.method} · 答案：
@@ -138,6 +173,11 @@ export function BankView() {
                     </div>
                   </div>
                 ))}
+                {q.analysis && (
+                  <div className="hint" style={{ marginTop: 6, lineHeight: 1.7 }}>
+                    解析：<RichText text={q.analysis} />
+                  </div>
+                )}
                 <div className="hint" style={{ marginTop: 6 }}>
                   知识点：{q.knowledge_points.join(' · ')} · {q.source.license_note}
                 </div>

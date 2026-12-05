@@ -5,43 +5,44 @@ import { ERROR_LABELS } from '../types'
 
 type LedgerState = 'mastered' | 'reviewing' | 'pending'
 
-/** V4 §15.5：台账三态只用于展示与筛选，不写回判题结论 */
+/** V4 §15.5：掌握态以 review_states 为唯一数据源；无记录时才回退最近一次费曼 */
 function stateOf(gradeTaskId: string, ownerId: string): { state: LedgerState; reason: string; probability: number | null } {
   const g = repo.getGrading(gradeTaskId)
   if (!g) return { state: 'pending', reason: '无批改记录', probability: null }
 
-  const allNodesCorrect =
-    g.result.node_judgement.length > 0 && g.result.node_judgement.every((n) => n.verdict === 'correct')
+  const saved = repo.getState(ownerId, 'question', gradeTaskId)
+  if (saved) {
+    const state: LedgerState = saved.state === 'mastered' ? 'mastered' : saved.state === 'reviewing' ? 'reviewing' : 'pending'
+    return { state, reason: '最近一次检验判定', probability: saved.mastery_confidence ?? null }
+  }
 
-  const sessions = repo.listSessions(ownerId, gradeTaskId)
-  const latest = sessions[0]
+  const latest = repo.listSessions(ownerId, gradeTaskId)[0]
   if (!latest) return { state: 'pending', reason: '尚未开展费曼检验', probability: null }
 
   const rounds = repo.listRounds(latest.session_id)
-  const round2 = rounds.find((r) => r.idx === 2)
-  if (!round2) {
-    return { state: 'pending', reason: '仅完成提问，未重讲', probability: null }
+  const target = latest.rounds_planned === 1 ? rounds.find((r) => r.idx === 1) : rounds.find((r) => r.idx === 2)
+  if (!target) {
+    return { state: 'pending', reason: latest.rounds_planned === 1 ? '单轮会话未完成' : '仅完成提问，未重讲', probability: null }
   }
-  if (!round2.effective_verdict) {
-    return { state: 'pending', reason: '重讲轮未评分', probability: null }
-  }
-  if (round2.effective_verdict === 'uncertain') {
+  if (!target.effective_verdict) return { state: 'pending', reason: '重讲轮未评分', probability: null }
+  if (target.effective_verdict === 'uncertain') {
     return { state: 'pending', reason: '低置信，未做判定', probability: latest.mastery_probability ?? null }
   }
 
   const p = latest.mastery_probability ?? 0
   const mastered =
-    allNodesCorrect &&
-    round2.effective_verdict === 'mastered' &&
-    !round2.jargon_flag &&
-    !latest.memorized_recitation &&
-    p >= 0.75
+    target.effective_verdict === 'mastered' && !target.jargon_flag && !latest.memorized_recitation && p >= 0.75
 
-  if (mastered) return { state: 'mastered', reason: '第 2 轮讲清且无术语代替', probability: p }
-  if (!allNodesCorrect) return { state: 'reviewing', reason: '存在未通过的节点', probability: p }
-  if (round2.jargon_flag) return { state: 'reviewing', reason: '用术语代替了解释', probability: p }
+  if (mastered) {
+    return {
+      state: 'mastered',
+      reason: latest.rounds_planned === 1 ? '单轮讲清且无术语代替' : '第 2 轮讲清且无术语代替',
+      probability: p,
+    }
+  }
+  if (target.jargon_flag) return { state: 'reviewing', reason: '用术语代替了解释', probability: p }
   if (latest.memorized_recitation) return { state: 'reviewing', reason: '疑似记忆复述', probability: p }
-  return { state: 'reviewing', reason: '第 2 轮未讲清', probability: p }
+  return { state: 'reviewing', reason: '未讲清', probability: p }
 }
 
 export default async function ledgerRoutes(app: FastifyInstance) {
@@ -54,9 +55,9 @@ export default async function ledgerRoutes(app: FastifyInstance) {
       .map((s) => s.trim())
       .filter((s) => (ERROR_LABELS as string[]).includes(s))
     const stateFilter = ['mastered', 'reviewing', 'pending'].includes(String(q.state)) ? String(q.state) : null
-    const days = Math.min(365, Math.max(1, Number(q.days ?? 0) || 0))
+    const days = Math.min(365, Math.max(0, Number(q.days ?? 0) || 0))
 
-    const rows = repo.listGradings(user.user_id, { labels, limit: 100 }).map((r) => {
+    const rows = repo.listGradings(user.user_id, { labels, limit: 10000 }).map((r) => {
       const g = repo.getGrading(r.task_id)!
       const sol = repo.getConfirmation(g.confirm_id)
       const loc = sol ? repo.getLocate(sol.confirm_id) : undefined
@@ -96,19 +97,20 @@ export default async function ledgerRoutes(app: FastifyInstance) {
 
     const now = new Date().toISOString()
     const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
-    const all = repo.listGradings(user.user_id, { limit: 100 }).length
     const dueCount = repo.listDueSchedules(user.user_id, now).length
-    const weekNew = rows.filter((r) => r.created_at >= weekAgo).length
-    const needImprove = rows.filter((r) => r.mastery === 'reviewing').length
+    const weekNew = filtered.filter((r) => r.created_at >= weekAgo).length
+    const needImprove = filtered.filter((r) => r.mastery === 'reviewing').length
 
     const groups = ERROR_LABELS.map((label) => ({
       label,
-      count: rows.filter((r) => r.primary_label === label).length,
+      count: filtered.filter((r) => r.primary_label === label).length,
     })).sort((a, b) => b.count - a.count)
 
     return {
       items: filtered,
-      total: all,
+      total: filtered.length,
+      total_all: rows.length,
+      total_filtered: filtered.length,
       filtered: filtered.length,
       stats: { due: dueCount, week_new: weekNew, need_improve: needImprove },
       label_groups: groups,

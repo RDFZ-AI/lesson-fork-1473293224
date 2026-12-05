@@ -28,7 +28,25 @@ const app = Fastify({
   disableRequestLogging: true,
 })
 
-await app.register(cors, { origin: true, credentials: false })
+const corsOrigins = String(process.env.CORS_ORIGINS ?? '')
+  .split(',')
+  .map((v) => v.trim())
+  .filter(Boolean)
+await app.register(cors, { origin: corsOrigins.length ? corsOrigins : false, credentials: false })
+
+app.addHook('onSend', async (req, reply, payload) => {
+  reply.header('X-Content-Type-Options', 'nosniff')
+  reply.header('X-Frame-Options', 'DENY')
+  reply.header('Referrer-Policy', 'no-referrer')
+  reply.header(
+    'Content-Security-Policy',
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'",
+  )
+  if (String(req.headers['x-forwarded-proto'] ?? '') === 'https') {
+    reply.header('Strict-Transport-Security', 'max-age=31536000')
+  }
+  return payload
+})
 await app.register(multipart, { limits: { fileSize: 12 * 1024 * 1024, files: 1 } })
 
 // 演示样本图片（公开资源，不含用户数据）

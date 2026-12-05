@@ -59,19 +59,7 @@ async function withRetry<T>(fn: () => Promise<T>, label: string): Promise<T> {
  * 职责：模式路由（mock/live）、内容合规闸门、超时、重试、耗时埋点、日志脱敏。
  */
 export async function call<T>(role: Role, input: CallInput, trace: CallTrace[] = []): Promise<T> {
-  if (
-    role !== 'ocr' &&
-    input.isExamQuestion &&
-    env.modelExamPolicy === 'block' &&
-    effectiveMode === 'live'
-  ) {
-    throw new ApiError(
-      451,
-      'MODEL_EXAM_BLOCKED',
-      '该题被标记为真题/考试原卷，按硬口径不送往生成式模型',
-      '请取消「真题」标记后再试，或改用人工录入',
-    )
-  }
+  // 真题标记仅作来源记录与展示；按 V4 新口径允许调用模型
 
   const started = Date.now()
   const model =

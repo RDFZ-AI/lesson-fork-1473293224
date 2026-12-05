@@ -153,7 +153,7 @@ export function UploadView({ flow }: { flow: FlowApi }) {
             onChange={(e) => flow.setExamFlag(e.target.checked)}
           />
           <span>
-            本题来自<strong>真题 / 考试原卷</strong>。勾选后按硬口径不送往生成式模型（仅本地链路），
+            本题来自<strong>真题 / 考试原卷</strong>。勾选后仅作为来源标记，图片与文本仍会发送至第三方模型处理，
             与题库比对仍可用。
           </span>
         </label>
