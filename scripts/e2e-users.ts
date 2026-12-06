@@ -45,19 +45,22 @@ async function main() {
   const mailA = `alice.${stamp}@test.local`
   const mailB = `bob.${stamp}@test.local`
 
-  // ---- 注册 ----
+  // ---- 注册（BUG-11：注册只受理，不自动登录；已注册与未注册响应一致）----
   const a = await j('/auth/register', {
     method: 'POST',
     body: JSON.stringify({ email: mailA, password: 'pass1234', display_name: 'Alice' }),
   })
-  check('A 注册成功', a.status === 200, JSON.stringify(a.data))
-  check('A 拿到独立 user_id', typeof a.data.user?.user_id === 'string' && a.data.user.user_id !== 'u_demo')
+  check('A 注册被受理', a.status === 200 && a.data.pending === true, JSON.stringify(a.data))
 
   const dup = await j('/auth/register', {
     method: 'POST',
     body: JSON.stringify({ email: mailA, password: 'pass1234', display_name: 'Alice2' }),
   })
-  check('重复邮箱被拒绝(400)', dup.status === 400 && dup.data.error.code === 'EMAIL_TAKEN', JSON.stringify(dup.data))
+  check(
+    '重复注册响应不可区分',
+    dup.status === a.status && JSON.stringify(dup.data) === JSON.stringify(a.data),
+    JSON.stringify(dup.data),
+  )
 
   const weak = await j('/auth/register', {
     method: 'POST',
@@ -69,11 +72,26 @@ async function main() {
     method: 'POST',
     body: JSON.stringify({ email: mailB, password: 'pass1234', display_name: 'Bob' }),
   })
-  check('B 注册成功', b.status === 200)
-  check('A/B 的 user_id 不同', a.data.user.user_id !== b.data.user.user_id)
+  check('B 注册被受理', b.status === 200 && b.data.pending === true)
 
-  const tokenA = a.data.access_token as string
-  const tokenB = b.data.access_token as string
+  const loginA = await j('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email: mailA, password: 'pass1234' }),
+  })
+  const loginB = await j('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email: mailB, password: 'pass1234' }),
+  })
+  check('A 注册后可登录', loginA.status === 200, JSON.stringify(loginA.data))
+  check('B 注册后可登录', loginB.status === 200, JSON.stringify(loginB.data))
+  check(
+    'A 拿到独立 user_id',
+    typeof loginA.data.user?.user_id === 'string' && loginA.data.user.user_id !== 'u_demo',
+  )
+  check('A/B 的 user_id 不同', loginA.data.user.user_id !== loginB.data.user.user_id)
+
+  const tokenA = loginA.data.access_token as string
+  const tokenB = loginB.data.access_token as string
 
   // ---- B 初始为空 ----
   const emptyB = await j('/records', {}, tokenB)

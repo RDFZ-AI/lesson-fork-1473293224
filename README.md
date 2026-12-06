@@ -2,11 +2,11 @@
 
 > 拍一张错题照片，走完「识别 → 确认 → 定位 → 诊断 → 复习 → 重讲」的完整闭环。
 
-[![version](https://img.shields.io/badge/version-0.4.0-8a4b2a)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.4.1-8a4b2a)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-2f6f4e)](LICENSE)
 [![node](https://img.shields.io/badge/node-%E2%89%A520-3c6e9f)](package.json)
 
-**当前版本：V0.4**（JSON 存储 + pnpm + 独立后台包 + 部署基址）
+**当前版本：V0.4.1**（V0.4 平台改造 + 缺陷修复：判题方向、掌握态、串题、令牌吊销、图片安全、PWA 与 hash 路由）
 
 面向高中理科错题的 Web 应用。核心不是"给答案"，而是把一道错题拆成可追溯的步骤，定位**第一处偏离标准解的步骤**，再通过间隔复习与费曼式重讲验证是否真的掌握。
 
@@ -65,7 +65,7 @@
 
 | 项 | 变化 |
 |---|---|
-| 存储 | SQLite → JSON 文件（`data/db.json`）：全量内存 + 临时文件原子改名；判题回写、复习重置等多记录操作单批次落盘 |
+| 存储 | JSON 文件（`data/db.json`）：全量内存 + 追加日志 + 临时文件原子改名；判题回写、复习重置等多记录操作单批次落盘 |
 | 依赖 | 移除 `better-sqlite3` 原生模块；运行时依赖全部为纯 JS 或官方预编译（sharp） |
 | 构建 | `pnpm run build` 一次产出前端静态目录与独立后台包 `build/server/`；后台由 tsc 编译，源码树外 `node` 可启动 |
 | 包管理 | npm workspaces → pnpm workspaces；CI 使用 `pnpm install --frozen-lockfile` |
@@ -185,7 +185,7 @@ python -m pip install sympy antlr4-python3-runtime==4.11
 
 ## 使用说明
 
-1. **上传**：点「拍照」或拖入图片；可勾选"本题来自真题/考试原卷"，勾选后不送往生成式模型。
+1. **上传**：点「拍照」或拖入图片；可勾选"本题来自真题/考试原卷"，勾选后仅作为来源标记，图片与文本仍会发送至第三方模型处理。
 2. **识别与确认**：等待双通道识别完成，逐条核对题干与手写步骤；有冲突必须裁定，未确认不能进入下一步。
 3. **定位与批改**：确认后自动检索题库；查看首错步、错因标签与完整推导。
 4. **复习**：批改完成即进入艾宾浩斯队列（次日首次复习）；「今日复习」中可原地复做。
@@ -279,9 +279,23 @@ pnpm run test:ui        # 1440 / 375 两档 UI 走查
 pnpm run test:errors    # 异常态
 pnpm run test:v4        # 台账 + 费曼两轮
 pnpm run test:ocr       # OCR 准确率、耗时、退化率与异常态
+pnpm run test:fixes     # 缺陷回归（BUG-01…BUG-25，37 条断言）
+pnpm run test:review    # 复习到期与幂等（自启隔离实例）
+pnpm run test:full      # 8 条样本 ①→⑥ 全流程
+pnpm run test:bench     # 5000 条数据下的写入基准
 ```
 
 CI（GitHub Actions）在每次 push / PR 时执行 `pnpm install --frozen-lockfile → typecheck → build → check:secrets`；需要模型密钥的用例不在 CI 中运行。
+
+## v0.4.1 缺陷修复
+
+按《错题本 V4 缺陷修复需求单》修复 25 条缺陷，逐条说明见 [CHANGELOG](CHANGELOG.md#041---2026-12-06)。要点：
+
+- 判题：比较符方向严格比对 + 结论一致性校验（BUG-01）；掌握态以 `review_states` 为唯一来源、支持单轮（BUG-02）；复做串题 409（BUG-03）；复习未到期 409 + 同确认幂等（BUG-04/05）。
+- 存储：写入合并 + 原子改名 + `db.json.bak` + 失败退避 503 + 进程锁；备注改追加日志，接口返回即耐久（BUG-06）。
+- 安全：图片 5 分钟 HMAC 签名（不再用 `?token=`）、`token_version` 吊销与 refresh 轮换、登录/注册限流、CORS 白名单与 CSP（BUG-09/10/11/20/21）。
+- 上传：`sharp` 重编码 JPEG、拒绝 SVG/HEIC、超限 413、样本哈希校验（BUG-07/08/19）。
+- 体验：台账详情页 + 只读批改、hash 路由与刷新复原、PWA 图标与版本化缓存、错误态与空态分离、分页加载（BUG-12/13/14/16/17/18/22/24/25）。
 
 ## 已知限制
 
@@ -292,6 +306,8 @@ CI（GitHub Actions）在每次 push / PR 时执行 `pnpm install --frozen-lockf
 5. **F1 未落地的原因**：同步协议需要 `questions.row_version/updated_at` 作为下行变更源，而题库是代码常量；设备远程登出需要可吊销的 refresh，当前是无状态 JWT。两者都会改动认证与题库模型，超出本轮「不改主逻辑」的边界。
 6. **连拍只取一张**：F3 的页内取景可连拍并选一张继续，多页批量提交要等 ⑭ 落地；未选中的帧只留在内存，不落库。
 7. **样本覆盖**：自动化验证基于合成图，真实拍照的倾斜、阴影、折痕尚未纳入回归。
+8. **整库快照仍在主线程**：5000 条 / 7.7MB 下快照约 21–33ms，写盘期间事件循环最大延迟 21ms；如需更低抖动可拆 worker（未做）。
+9. **翻页造数**：`limit/offset/has_more` 已验证，502 条 × 26 页的端到端造数未执行。
 
 ## 文档
 

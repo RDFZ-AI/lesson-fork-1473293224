@@ -181,11 +181,20 @@ async function run(width: number, height: number, tag: string) {
     const btn = Array.from(row.querySelectorAll('button')).find((b) => (b.textContent || '').includes('详情'))
     ;(btn as HTMLButtonElement).click()
   })
-  await page.waitForSelector('.chat', { timeout: 10000 })
+  // BUG-13：详情进入台账详情页（不再是费曼页）
+  await page.waitForSelector('.detail-block', { timeout: 15000 })
   await wait(500)
   await shot(page, `${tag}-8-record-detail`)
-  await page.keyboard.press('Escape')
-  await wait(300)
+  await page.evaluate(() => window.scrollTo(0, 0))
+
+  // 看解析：只读批改页，可解锁完整解析
+  await page.evaluate(() => {
+    const btn = Array.from(document.querySelectorAll('button')).find((b) => (b.textContent || '').includes('看解析'))
+    ;(btn as HTMLButtonElement).click()
+  })
+  await page.waitForSelector('.locked-panel', { timeout: 15000 })
+  await wait(400)
+  await shot(page, `${tag}-8b-readonly-grade`)
 
   await page.evaluate(() => (document.querySelector('.user-chip') as HTMLButtonElement).click())
   await page.waitForSelector('.modal-card', { timeout: 10000 })
