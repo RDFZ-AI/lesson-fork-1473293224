@@ -7,7 +7,7 @@ export default async function recordRoutes(app: FastifyInstance) {
   /** 我的错题：按错因标签/结果筛选（标签来自锁定七类，多选筛选不等于单题多标签） */
   app.get('/api/records', async (req) => {
     const user = requireUser(req)
-    const q = (req.query ?? {}) as { labels?: string; overall?: string; limit?: string }
+    const q = (req.query ?? {}) as { labels?: string; overall?: string; limit?: string; offset?: string }
 
     const labels = String(q.labels ?? '')
       .split(',')
@@ -16,22 +16,24 @@ export default async function recordRoutes(app: FastifyInstance) {
     const overall = ['correct', 'partial', 'wrong', 'unjudged'].includes(String(q.overall))
       ? String(q.overall)
       : undefined
-    const limit = Math.min(100, Math.max(1, Number(q.limit ?? 50) || 50))
+    const limit = Math.min(50, Math.max(1, Number(q.limit ?? 20) || 20))
+    const offset = Math.max(0, Number(q.offset ?? 0) || 0)
 
-    const items = repo.listGradings(user.user_id, { labels, overall, limit })
+    const items = repo.listGradings(user.user_id, { labels, overall, limit, offset })
     const labelStats = repo.labelCounts(user.user_id)
     const overallStats = repo.overallCounts(user.user_id)
-    const total = overallStats.reduce((a, b) => a + b.count, 0)
+    const total = repo.countGradings(user.user_id, { labels, overall })
 
     return {
       items,
       total,
+      has_more: offset + items.length < total,
       label_stats: ERROR_LABELS.map((label) => ({
         label,
         count: labelStats.find((s) => s.label === label)?.count ?? 0,
       })),
       overall_stats: overallStats,
-      filters: { labels, overall: overall ?? null, limit },
+      filters: { labels, overall: overall ?? null, limit, offset },
     }
   })
 

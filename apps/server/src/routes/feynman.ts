@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { requireUser } from '../auth'
+import { modelQuota } from '../lib/rate-limit'
 import { repo } from '../store/db'
 import { err } from '../lib/errors'
 import type { CallTrace } from '../gateway'
@@ -8,6 +9,7 @@ import { getSessionView, startSession, submitRound } from '../modules/feynman/se
 export default async function feynmanRoutes(app: FastifyInstance) {
   app.post('/api/feynman/start', async (req) => {
     const user = requireUser(req)
+    modelQuota.hit(user.user_id)
     const { grade_task_id } = (req.body ?? {}) as { grade_task_id?: string }
     if (!grade_task_id) throw err.badRequest('缺少 grade_task_id', 'MISSING_PARAM')
     try {
@@ -37,6 +39,7 @@ export default async function feynmanRoutes(app: FastifyInstance) {
 
   app.post('/api/feynman/:session_id/answer', async (req) => {
     const user = requireUser(req)
+    modelQuota.hit(user.user_id)
     const { session_id } = req.params as { session_id: string }
     const { answer, input_mode } = (req.body ?? {}) as { answer?: string; input_mode?: 'text' | 'voice' }
     if (!answer || !String(answer).trim()) throw err.badRequest('讲解内容不能为空', 'EMPTY_ANSWER')

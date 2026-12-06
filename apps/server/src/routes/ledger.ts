@@ -6,7 +6,7 @@ import { ERROR_LABELS } from '../types'
 type LedgerState = 'mastered' | 'reviewing' | 'pending'
 
 /** V4 §15.5：掌握态以 review_states 为唯一数据源；无记录时才回退最近一次费曼 */
-function stateOf(gradeTaskId: string, ownerId: string): { state: LedgerState; reason: string; probability: number | null } {
+export function stateOf(gradeTaskId: string, ownerId: string): { state: LedgerState; reason: string; probability: number | null } {
   const g = repo.getGrading(gradeTaskId)
   if (!g) return { state: 'pending', reason: '无批改记录', probability: null }
 
@@ -48,7 +48,7 @@ function stateOf(gradeTaskId: string, ownerId: string): { state: LedgerState; re
 export default async function ledgerRoutes(app: FastifyInstance) {
   app.get('/api/ledger', async (req) => {
     const user = requireUser(req)
-    const q = (req.query ?? {}) as { labels?: string; state?: string; days?: string }
+    const q = (req.query ?? {}) as { labels?: string; state?: string; days?: string; limit?: string; offset?: string }
 
     const labels = String(q.labels ?? '')
       .split(',')
@@ -56,6 +56,8 @@ export default async function ledgerRoutes(app: FastifyInstance) {
       .filter((s) => (ERROR_LABELS as string[]).includes(s))
     const stateFilter = ['mastered', 'reviewing', 'pending'].includes(String(q.state)) ? String(q.state) : null
     const days = Math.min(365, Math.max(0, Number(q.days ?? 0) || 0))
+    const limit = Math.min(50, Math.max(1, Number(q.limit ?? 20) || 20))
+    const offset = Math.max(0, Number(q.offset ?? 0) || 0)
 
     const rows = repo.listGradings(user.user_id, { labels, limit: 10000 }).map((r) => {
       const g = repo.getGrading(r.task_id)!
@@ -106,9 +108,11 @@ export default async function ledgerRoutes(app: FastifyInstance) {
       count: filtered.filter((r) => r.primary_label === label).length,
     })).sort((a, b) => b.count - a.count)
 
+    const page = filtered.slice(offset, offset + limit)
     return {
-      items: filtered,
+      items: page,
       total: filtered.length,
+      has_more: offset + page.length < filtered.length,
       total_all: rows.length,
       total_filtered: filtered.length,
       filtered: filtered.length,

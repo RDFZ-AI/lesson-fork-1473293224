@@ -38,7 +38,8 @@ export const env = {
   llmTimeoutSec: Number(str(process.env.LLM_TIMEOUT_SEC, '120')) || 120,
   // 印刷体通道优先快速失败：模型不兼容时尽快切到视觉兜底，而不是让学生等 120 秒
   ocrTimeoutSec: Number(str(process.env.OCR_TIMEOUT_SEC, '25')) || 25,
-  modelExamPolicy: str(process.env.MODEL_EXAM_POLICY, 'block'),
+  // 真题仅作来源标记，允许调用模型（BUG-15）
+  modelExamPolicy: str(process.env.MODEL_EXAM_POLICY, 'allow'),
 
   siliconflow: {
     baseUrl: str(process.env.SILICONFLOW_BASE_URL, 'https://api.siliconflow.cn/v1'),
@@ -70,6 +71,11 @@ export const liveReady = Boolean(
 
 export const effectiveMode: 'mock' | 'live' =
   env.providerMode === 'auto' ? (liveReady ? 'live' : 'mock') : env.providerMode
+
+const DEFAULT_JWT = 'dev-only-insecure-secret-please-change'
+if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || process.env.JWT_SECRET === DEFAULT_JWT)) {
+  throw new Error('生产环境必须显式配置 JWT_SECRET（当前为空或使用默认值），拒绝启动')
+}
 
 export function ensureDirs() {
   for (const d of ['', 'uploads', 'tasks', 'samples', 'pdf', 'audio', 'batches']) {

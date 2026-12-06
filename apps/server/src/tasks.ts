@@ -45,7 +45,8 @@ export function startTask(
       task.stage = stage
       task.progress = Math.max(task.progress, Math.min(99, progress))
       task.updated_at = nowIso()
-      repo.upsertTask(task)
+      // 进度只更新内存；仅在 queued→running→succeeded/failed 时落盘
+      repo.upsertTaskProgress(task)
     },
   }
 
@@ -56,7 +57,7 @@ export function startTask(
       task.stage = '开始处理'
       task.progress = 5
       task.updated_at = nowIso()
-      repo.upsertTask(task)
+      repo.upsertTaskProgress(task)
 
       await work(ctx)
 

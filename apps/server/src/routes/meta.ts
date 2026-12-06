@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { env } from '../env'
+import { ApiError } from '../lib/errors'
 import { SAMPLES } from '../bank/samples'
 import { QUESTIONS } from '../bank/questions'
 import { GRAPHS } from '../bank/graph'
@@ -36,7 +37,7 @@ export default async function metaRoutes(app: FastifyInstance) {
   app.get('/api/bank/graph', async (req) => {
     const subject = ((req.query as any)?.subject ?? 'math') as 'math' | 'physics'
     const graph = GRAPHS[subject]
-    if (!graph) return { error: 'unknown subject' }
+    if (!graph) throw new ApiError(400, 'UNKNOWN_SUBJECT', '不支持的学科', '可选值：math / physics')
     return graph
   })
 

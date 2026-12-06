@@ -13,6 +13,9 @@ export default async function reviewRoutes(app: FastifyInstance) {
   app.get('/api/review/today', async (req) => {
     const user = requireUser(req)
     const now = nowIso()
+    const q = (req.query ?? {}) as { limit?: string; offset?: string }
+    const limit = Math.min(50, Math.max(1, Number(q.limit ?? 20) || 20))
+    const offset = Math.max(0, Number(q.offset ?? 0) || 0)
     const due = repo.listDueSchedules(user.user_id, now)
     const rows = due.map((s) => {
       const g = repo.getGrading(s.grade_task_id)
@@ -33,7 +36,8 @@ export default async function reviewRoutes(app: FastifyInstance) {
         overdue: s.due_at < now,
       }
     })
-    return { due_at: now, total: rows.length, items: rows, intervals: INTERVALS }
+    const page = rows.slice(offset, offset + limit)
+    return { due_at: now, total: rows.length, items: page, has_more: offset + page.length < rows.length, intervals: INTERVALS }
   })
 
   /** 复做提交：只接受学生确认后的 ConfirmedSolution（与主链路同一硬约束） */
@@ -47,8 +51,8 @@ export default async function reviewRoutes(app: FastifyInstance) {
     if (!g || g.owner_id !== user.user_id) throw err.notFound('批改结果')
     const sol = repo.getConfirmation(confirm_id)
     if (!sol || sol.confirmed_by !== user.user_id) throw err.confirmRequired()
-    // 确认结果必须属于本题，避免拿另一题的 confirm_id 串题判分
-    if (sol.task_id !== grade_task_id) {
+    // 串题防护：这次确认必须就是本题批改当时用的那份确认（BUG-03）
+    if (g.confirm_id !== confirm_id) {
       throw new ApiError(409, 'CONFIRM_MISMATCH', '确认结果不属于本题', '请重新拍摄本题后复做')
     }
 
@@ -57,10 +61,7 @@ export default async function reviewRoutes(app: FastifyInstance) {
     if (!nodes.length) throw err.badRequest('该题没有标准解节点，无法分步判题', 'NO_NODES')
 
     const schedule = repo.getSchedule(grade_task_id)
-    if (schedule && schedule.due_at > nowIso()) {
-      throw new ApiError(409, 'NOT_DUE', '尚未到复习时间', '下次复习：' + schedule.due_at)
-    }
-    // 同一确认只提交一次；重复提交返回上次结果，不新增 attempt、不推进 stage
+    // 同一确认只提交一次：重复提交直接返回上次结果，不新增 attempt、不推进 stage（BUG-04）
     const prev = repo.listAttempts(user.user_id, grade_task_id).find((a) => a.confirm_id === confirm_id)
     if (prev) {
       return {
@@ -68,6 +69,9 @@ export default async function reviewRoutes(app: FastifyInstance) {
         passed: prev.overall === 'correct', stage: schedule?.stage ?? 0,
         next_due_at: schedule?.due_at ?? null, intervals: INTERVALS, meta: { model_trace: [], idempotent: true },
       }
+    }
+    if (schedule && schedule.due_at > nowIso()) {
+      throw new ApiError(409, 'NOT_DUE', '尚未到复习时间', '下次复习：' + schedule.due_at)
     }
 
     const steps = sol.steps.filter((s) => s.included)
@@ -88,6 +92,8 @@ export default async function reviewRoutes(app: FastifyInstance) {
       created_at: nowIso(),
     })
     repo.advanceSchedule(grade_task_id, passed, INTERVALS)
+    // 掌握态与排期必须一起落盘，避免中途失败留下半套状态（BUG-06）
+    await repo.settle()
 
     const next = repo.getSchedule(grade_task_id)
     return {

@@ -1,7 +1,10 @@
 import fs from 'node:fs'
+import fsp from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { env, ensureDirs } from '../env'
+import { ApiError } from '../lib/errors'
+import { logger } from '../lib/logger'
 import type { ConfirmedSolution, GradeResult, LocateResult, RecognizeResult, TaskState } from '../types'
 
 /* --------------------------------- 记录类型 -------------------------------- */
@@ -13,6 +16,10 @@ export interface UserRec {
   password_hash: string
   password_salt: string
   created_at: string
+  /** 令牌版本：递增即让该用户已签发的 access/refresh 全部失效 */
+  token_version?: number
+  /** 当前有效 refresh 的 jti 哈希（轮换后旧 refresh 立即失效） */
+  refresh_jti?: string | null
 }
 
 export interface ImageRec {
@@ -197,11 +204,60 @@ class Repo {
   private file: string
   private data: any
   private depth = 0
+  /** 有未落盘的改动 */
+  private dirty = false
+  /** 已排队一次 setImmediate 合并写 */
+  private scheduled = false
+  /** 正在写盘 */
+  private writing = false
+  /** 连续写失败，对外应返回 503 */
+  private failing = false
+  private retryDelay = 100
+  private retryTimer: NodeJS.Timeout | null = null
+  private stopped = false
+  private lockFile: string
+  /** 备注专用追加日志：小写入立即落盘，整库快照后台合并 */
+  private journalFile: string
 
   constructor() {
     ensureDirs()
     this.file = path.join(env.dataDir, 'db.json')
+    this.lockFile = path.join(env.dataDir, '.instance.lock')
+    this.journalFile = path.join(env.dataDir, 'notes.journal')
+    this.acquireLock()
     this.data = this.load()
+    this.replayJournal()
+  }
+
+  /** 单实例进程锁：同一 DATA_DIR 只允许一个进程（BUG-06） */
+  private acquireLock() {
+    if (fs.existsSync(this.lockFile)) {
+      const pid = Number(fs.readFileSync(this.lockFile, 'utf8').trim())
+      let alive = false
+      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
+        try {
+          process.kill(pid, 0)
+          alive = true
+        } catch {
+          alive = false
+        }
+      }
+      if (alive) {
+        throw new Error(
+          `数据目录已被进程 ${pid} 占用（${this.lockFile}）。同一 DATA_DIR 只允许单实例运行；如确认该进程已退出，请删除锁文件后重试。`,
+        )
+      }
+      fs.rmSync(this.lockFile, { force: true })
+    }
+    fs.writeFileSync(this.lockFile, String(process.pid))
+    process.once('exit', () => {
+      try {
+        const holder = Number(fs.readFileSync(this.lockFile, 'utf8').trim())
+        if (holder === process.pid) fs.rmSync(this.lockFile, { force: true })
+      } catch {
+        /* 忽略 */
+      }
+    })
   }
 
   private empty() {
@@ -236,26 +292,153 @@ class Repo {
     }
   }
 
-  /** 一次业务操作一个写入批次：嵌套调用只在最外层落盘一次 */
+  /** 一次业务操作一个写入批次：内存变更合并后异步落盘，同一事件循环只写一次 */
   private tx<T>(fn: () => T): T {
+    if (this.failing) {
+      throw new ApiError(503, 'STORAGE_BUSY', '存储写入失败，正在重试', '请检查数据目录权限与磁盘空间后重试')
+    }
     this.depth++
     try {
       return fn()
     } finally {
       this.depth--
-      if (this.depth === 0) this.flush()
+      if (this.depth === 0) this.markDirty()
     }
   }
 
-  /** 先写临时文件再原子改名，避免半写状态 */
-  private flush() {
+  private markDirty() {
+    this.dirty = true
+    if (this.scheduled || this.stopped) return
+    this.scheduled = true
+    setImmediate(() => {
+      this.scheduled = false
+      void this.flushAsync()
+    })
+  }
+
+  /** 异步落盘：临时文件 + 原子改名；失败保留 dirty 并指数退避重试 */
+  private async flushAsync(): Promise<void> {
+    if (this.writing || !this.dirty || this.stopped) return
+    this.writing = true
+    this.dirty = false
+    try {
+      await this.writeSnapshot()
+      this.failing = false
+      this.retryDelay = 100
+    } catch (e) {
+      this.dirty = true
+      this.failing = true
+      logger.error({ err: e, file: this.file }, 'db flush failed, will retry')
+      this.scheduleRetry()
+    } finally {
+      this.writing = false
+      if (this.dirty && !this.failing) this.markDirty()
+    }
+  }
+
+  private scheduleRetry() {
+    if (this.retryTimer) return
+    const delay = this.retryDelay
+    this.retryDelay = Math.min(this.retryDelay * 2, 5000)
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      void this.flushAsync()
+    }, delay)
+    this.retryTimer.unref?.()
+  }
+
+  private async writeSnapshot(): Promise<void> {
+    const journalSize = fs.existsSync(this.journalFile) ? fs.statSync(this.journalFile).size : 0
+    const json = JSON.stringify(this.data)
     const tmp = `${this.file}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(this.data))
+    await fsp.writeFile(tmp, json)
+    if (fs.existsSync(this.file)) {
+      try {
+        await fsp.copyFile(this.file, `${this.file}.bak`)
+      } catch {
+        /* 备份失败不阻塞主写入 */
+      }
+    }
+    await fsp.rename(tmp, this.file)
+    // 快照已包含日志里的全部备注；期间没有新增才截断，避免丢掉并发写入
+    try {
+      const nowSize = fs.existsSync(this.journalFile) ? fs.statSync(this.journalFile).size : 0
+      if (nowSize === journalSize && nowSize > 0) fs.truncateSync(this.journalFile, 0)
+    } catch {
+      /* 截断失败不影响主流程，下次快照会再处理 */
+    }
+  }
+
+  /** 启动时重放备注日志：崩溃后最多丢最后一条未落盘的备注 */
+  private replayJournal() {
+    if (!fs.existsSync(this.journalFile)) return
+    const lines = fs.readFileSync(this.journalFile, 'utf8').split('\n').filter(Boolean)
+    for (const line of lines) {
+      try {
+        const e = JSON.parse(line)
+        if (e?.t !== 'note') continue
+        const cur = this.data.notes.find((n: any) => n.grade_task_id === e.grade_task_id)
+        if (cur) Object.assign(cur, { owner_id: e.owner_id, note: e.note, updated_at: e.at })
+        else this.data.notes.push({ grade_task_id: e.grade_task_id, owner_id: e.owner_id, note: e.note, updated_at: e.at })
+      } catch {
+        /* 跳过损坏行 */
+      }
+    }
+    if (lines.length) {
+      try {
+        this.flushSync()
+        fs.truncateSync(this.journalFile, 0)
+      } catch {
+        /* 留待下次 */
+      }
+    }
+  }
+
+  /** 等待当前批次落盘；失败抛 503。用于必须确认耐久性的写接口 */
+  async settle(): Promise<void> {
+    if (this.failing) {
+      throw new ApiError(503, 'STORAGE_BUSY', '存储写入失败，已保留待重试数据', '请检查数据目录权限与磁盘空间')
+    }
+    if (this.writing) {
+      const deadline = Date.now() + 3000
+      while (this.writing && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 5))
+      }
+    } else if (this.dirty) {
+      await this.flushAsync()
+    }
+    if (this.failing) {
+      throw new ApiError(503, 'STORAGE_BUSY', '存储写入失败，已保留待重试数据', '请检查数据目录权限与磁盘空间')
+    }
+  }
+
+  /** 同步落盘，仅用于进程退出 */
+  private flushSync() {
+    const json = JSON.stringify(this.data)
+    const tmp = `${this.file}.tmp`
+    fs.writeFileSync(tmp, json)
+    if (fs.existsSync(this.file)) {
+      try {
+        fs.copyFileSync(this.file, `${this.file}.bak`)
+      } catch {
+        /* 忽略 */
+      }
+    }
     fs.renameSync(tmp, this.file)
+    this.dirty = false
   }
 
   close() {
-    this.flush()
+    this.stopped = true
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
+    try {
+      this.flushSync()
+    } catch (e) {
+      logger.error({ err: e }, 'final flush failed')
+    }
   }
 
   private byId(list: any[], key: string, id: string) {
@@ -299,6 +482,40 @@ class Repo {
 
   countUsers(): number {
     return this.data.users.length
+  }
+
+  /* ----------------------------- 令牌与设备 ----------------------------- */
+
+  tokenVersion(user_id: string): number {
+    return Number(this.findUserById(user_id)?.token_version ?? 0)
+  }
+
+  /** 递增版本：退出登录 / 强制下线，已签发的 access 与 refresh 立即失效 */
+  bumpTokenVersion(user_id: string): number {
+    const u = this.findUserById(user_id)
+    if (!u) return 0
+    const next = Number(u.token_version ?? 0) + 1
+    this.tx(() => {
+      u.token_version = next
+      u.refresh_jti = null
+    })
+    return next
+  }
+
+  setRefreshJti(user_id: string, hash: string | null) {
+    const u = this.findUserById(user_id)
+    if (!u) return
+    this.tx(() => {
+      u.refresh_jti = hash
+    })
+  }
+
+  getRefreshJti(user_id: string): string | null {
+    return this.findUserById(user_id)?.refresh_jti ?? null
+  }
+
+  findUserByEmailInsensitive(email: string): UserRec | undefined {
+    return this.findUserByEmail(email)
   }
 
   /* -------------------------------- 图片 -------------------------------- */
@@ -357,6 +574,20 @@ class Repo {
       } else {
         this.data.tasks.push({ ...t, error: t.error ?? null })
       }
+    })
+  }
+
+  /** 进度更新只改内存，不触发落盘；任务结束（succeeded/failed）再走 upsertTask */
+  upsertTaskProgress(t: TaskState) {
+    const cur = this.byId(this.data.tasks, 'task_id', t.task_id)
+    if (!cur) return
+    Object.assign(cur, {
+      status: t.status,
+      stage: t.stage,
+      progress: t.progress,
+      error: t.error ?? null,
+      usage: t.usage,
+      updated_at: t.updated_at,
     })
   }
 
@@ -440,6 +671,13 @@ class Repo {
     })
   }
 
+  countGradings(owner_id: string, opts: { labels?: string[]; overall?: string } = {}): number {
+    return this.data.gradings
+      .filter((r: any) => r.owner_id === owner_id)
+      .filter((r: any) => (opts.labels?.length ? opts.labels.includes(r.primary_label) : true))
+      .filter((r: any) => (opts.overall ? r.overall === opts.overall : true)).length
+  }
+
   getGrading(task_id: string): GradingRec | undefined {
     const r = this.byId(this.data.gradings, 'task_id', task_id)
     return r ? { task_id: r.task_id, confirm_id: r.confirm_id, owner_id: r.owner_id, result: r.result, derivation: r.derivation, created_at: r.created_at } : undefined
@@ -450,14 +688,15 @@ class Repo {
     return r ? { task_id: r.task_id, confirm_id: r.confirm_id, owner_id: r.owner_id, result: r.result, derivation: r.derivation, created_at: r.created_at } : undefined
   }
 
-  listGradings(owner_id: string, opts: { labels?: string[]; overall?: string; limit?: number } = {}): RecordSummary[] {
+  listGradings(owner_id: string, opts: { labels?: string[]; overall?: string; limit?: number; offset?: number } = {}): RecordSummary[] {
     const limit = Math.min(10000, opts.limit ?? 50)
+    const offset = Math.max(0, opts.offset ?? 0)
     return this.data.gradings
       .filter((r: any) => r.owner_id === owner_id)
       .filter((r: any) => (opts.labels?.length ? opts.labels.includes(r.primary_label) : true))
       .filter((r: any) => (opts.overall ? r.overall === opts.overall : true))
       .sort((a: any, b: any) => b.created_at.localeCompare(a.created_at))
-      .slice(0, limit)
+      .slice(offset, offset + limit)
       .map((r: any) => ({
         task_id: r.task_id,
         created_at: r.created_at,
@@ -496,6 +735,14 @@ class Repo {
   }
 
   upsertNote(grade_task_id: string, owner_id: string, note: string) {
+    // 先落小日志：单条 <1ms，保证接口返回即耐久；整库快照由后台合并
+    const at = nowIso()
+    try {
+      fs.appendFileSync(this.journalFile, JSON.stringify({ t: 'note', grade_task_id, owner_id, note, at }) + '\n')
+    } catch (e) {
+      logger.error({ err: e }, 'note journal append failed')
+      throw new ApiError(503, 'STORAGE_BUSY', '存储写入失败，请稍后重试', '请检查数据目录权限与磁盘空间')
+    }
     this.tx(() => {
       const cur = this.byId(this.data.notes, 'grade_task_id', grade_task_id)
       if (cur) Object.assign(cur, { owner_id, note, updated_at: nowIso() })

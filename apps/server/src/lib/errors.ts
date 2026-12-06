@@ -2,6 +2,8 @@ export class ApiError extends Error {
   status: number
   code: string
   hint?: string
+  /** 429 时回传 Retry-After 秒数 */
+  retryAfter?: number
 
   constructor(status: number, code: string, message: string, hint?: string) {
     super(message)

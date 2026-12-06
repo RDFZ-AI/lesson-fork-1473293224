@@ -2,16 +2,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import { imageSize } from 'image-size'
 import { requireUser } from '../auth'
 import { SAMPLES } from '../bank/samples'
 import { PUBLIC_SAMPLE_DIR, UPLOAD_DIR, env } from '../env'
+import sharp from 'sharp'
 import { ApiError, err } from '../lib/errors'
+import { IMAGE_SIG_TTL_SEC, signImagePath, verifyImageSig } from '../lib/image-sign'
 import { newId, nowIso } from '../lib/util'
 import { phashDistance, repo } from '../store/db'
 import type { ImageRec, RecognitionRec } from '../store/db'
 import { call, type CallTrace, type OcrOutput, type VisionOutput } from '../gateway'
 import { logger } from '../lib/logger'
+import { modelQuota } from '../lib/rate-limit'
 import { applyDiffToSteps, avgConf, buildDiff } from '../merge/diff'
 import { publicTask, startTask } from '../tasks'
 import { locateQuestion } from '../locate/service'
@@ -27,13 +29,6 @@ import type {
 } from '../types'
 import { ERROR_LABELS } from '../types'
 
-function extOf(mime: string): string {
-  if (mime.includes('png')) return 'png'
-  if (mime.includes('webp')) return 'webp'
-  if (mime.includes('heic')) return 'heic'
-  return 'jpg'
-}
-
 export default async function flowRoutes(app: FastifyInstance) {
   /* ------------------------------- 上传 ------------------------------- */
 
@@ -48,12 +43,27 @@ export default async function flowRoutes(app: FastifyInstance) {
 
   app.post('/api/uploads', async (req) => {
     const user = requireUser(req)
+
+    // 先按 content-length 粗判，避免把超大文件读进内存（BUG-07）
+    const declared = Number(req.headers['content-length'] ?? 0)
+    if (declared && declared > 12 * 1024 * 1024 + 64 * 1024) {
+      throw new ApiError(413, 'FILE_TOO_LARGE', '图片超过 12MB 限制', '请压缩或重拍后再上传')
+    }
+
     const file = await req.file({ limits: { fileSize: 12 * 1024 * 1024 } })
     if (!file) throw err.badRequest('缺少图片文件', 'NO_FILE')
 
     const buf = await file.toBuffer()
+    if (file.file.truncated) {
+      throw new ApiError(413, 'FILE_TOO_LARGE', '图片超过 12MB 限制', '请压缩或重拍后再上传')
+    }
     if (!buf.length) throw err.badRequest('图片为空', 'EMPTY_FILE')
-    if (!file.mimetype.startsWith('image/')) throw err.badRequest('只接受图片文件', 'BAD_MIME')
+
+    // 只接受可安全重编码的位图；SVG / HEIC 一律拒绝（BUG-08）
+    const ALLOWED = ['image/jpeg', 'image/png', 'image/webp']
+    if (!ALLOWED.includes(file.mimetype)) {
+      throw new ApiError(415, 'UNSUPPORTED_IMAGE', '不支持该图片格式', '请转成 JPG 或 PNG 后上传')
+    }
 
     const fields = file.fields as Record<string, { value?: unknown } | undefined>
     const sampleIdRaw = fields.sample_id?.value
@@ -95,40 +105,46 @@ export default async function flowRoutes(app: FastifyInstance) {
         dedup_hit: true,
         duplicate_of: dup.image_id,
         sample_id: dup.sample_id,
+        sample_bound: Boolean(dup.sample_id),
       }
     }
 
+    // 统一用 sharp 解码并重编码为 JPEG：既校验内容真是图片，也抹掉 EXIF 与潜在载荷（BUG-08）
+    let jpeg: Buffer
     let width = 0
     let height = 0
     try {
-      const dim = imageSize(buf)
-      width = dim.width ?? 0
-      height = dim.height ?? 0
+      const img = sharp(buf, { failOn: 'error' }).rotate()
+      const meta = await img.metadata()
+      width = meta.width ?? 0
+      height = meta.height ?? 0
+      if (!width || !height) throw new Error('no dimensions')
+      jpeg = await img
+        .resize({ width: 1800, height: 1800, fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 88, mozjpeg: true })
+        .toBuffer()
     } catch {
-      // 解析失败在下方按声明格式统一判定
-    }
-    // 常见图片格式必须能解析出尺寸；否则是「文本改名 .png」这类伪装文件，直接拒绝
-    const STRICT_IMAGE_MIME = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp']
-    if (STRICT_IMAGE_MIME.includes(file.mimetype) && (!width || !height)) {
       throw err.badRequest('文件内容不是有效图片', 'BAD_IMAGE')
     }
+    const outW = Math.min(width, 1800)
+    const outH = Math.round((height / width) * outW)
 
     const image_id = newId('img')
-    const filename = `${image_id}.${extOf(file.mimetype)}`
+    const filename = `${image_id}.jpg`
     fs.mkdirSync(UPLOAD_DIR, { recursive: true })
-    fs.writeFileSync(path.join(UPLOAD_DIR, filename), buf)
+    fs.writeFileSync(path.join(UPLOAD_DIR, filename), jpeg)
 
     const rec: ImageRec = {
       image_id,
       owner_id: user.user_id,
       file: filename,
       uri: `/api/images/${image_id}`,
-      width,
-      height,
-      bytes: buf.length,
+      width: outW,
+      height: outH,
+      bytes: jpeg.length,
       sha256,
       phash,
-      mime: file.mimetype,
+      mime: 'image/jpeg',
       sample_id: sampleId,
       is_exam_question: isExam,
       created_at: nowIso(),
@@ -138,8 +154,8 @@ export default async function flowRoutes(app: FastifyInstance) {
     return {
       image_id,
       image_uri: rec.uri,
-      width,
-      height,
+      width: outW,
+      height: outH,
       bytes: rec.bytes,
       sha256,
       phash,
@@ -151,14 +167,33 @@ export default async function flowRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/api/images/:image_id', async (req, reply) => {
+  /** 短时签名地址：<img> 不能带 Authorization，用 5 分钟 HMAC 凭证代替 access token（BUG-09） */
+  app.get('/api/images/:image_id/sign', async (req) => {
     const user = requireUser(req)
     const { image_id } = req.params as { image_id: string }
     const img = repo.getImageOwned(image_id, user.user_id)
     if (!img) throw err.notFound('图片')
+    return { url: signImagePath(image_id, user.user_id), expires_in: IMAGE_SIG_TTL_SEC }
+  })
+
+  app.get('/api/images/:image_id', async (req, reply) => {
+    const { image_id } = req.params as { image_id: string }
+    const q = (req.query as Record<string, unknown> | undefined) ?? {}
+    let userId: string | null = null
+    if (typeof q.sig === 'string' && typeof q.exp === 'string') {
+      userId = verifyImageSig(image_id, q.sig, q.exp, String(q.u ?? ''))
+      if (!userId) throw new ApiError(403, 'SIGNATURE_EXPIRED', '图片链接已过期', '刷新页面重新获取')
+    } else {
+      userId = requireUser(req).user_id
+    }
+    const img = repo.getImageOwned(image_id, userId)
+    if (!img) throw err.notFound('图片')
     const full = path.join(UPLOAD_DIR, img.file)
     if (!fs.existsSync(full)) throw err.notFound('图片文件')
-    reply.type(img.mime).header('cache-control', 'private, max-age=3600')
+    reply
+      .type('image/jpeg')
+      .header('cache-control', 'private, max-age=300')
+      .header('X-Content-Type-Options', 'nosniff')
     return reply.send(fs.createReadStream(full))
   })
 
@@ -166,6 +201,7 @@ export default async function flowRoutes(app: FastifyInstance) {
 
   app.post('/api/recognize', async (req) => {
     const user = requireUser(req)
+    modelQuota.hit(user.user_id)
     const { image_id, is_exam_question } = (req.body ?? {}) as {
       image_id?: string
       is_exam_question?: boolean
@@ -372,6 +408,7 @@ export default async function flowRoutes(app: FastifyInstance) {
 
   app.post('/api/grade', async (req) => {
     const user = requireUser(req)
+    modelQuota.hit(user.user_id)
     const { confirm_id } = (req.body ?? {}) as { confirm_id?: string }
     const sol = repo.getConfirmation(String(confirm_id ?? ''))
     if (!sol || sol.confirmed_by !== user.user_id) throw err.confirmRequired()
@@ -422,6 +459,8 @@ export default async function flowRoutes(app: FastifyInstance) {
       )
       // V4：批改落库即进入艾宾浩斯队列（次日首次复习）
       repo.ensureSchedule(ctx.task_id, user.user_id, located.question_id)
+      // 判题快照 + 复习计划必须同批落盘：任务显示成功时，数据一定已在磁盘上
+      await repo.settle()
     })
 
     return { task_id: task.task_id }
@@ -458,8 +497,9 @@ export default async function flowRoutes(app: FastifyInstance) {
     if (!g || g.owner_id !== user.user_id) throw err.notFound('批改结果')
     const { note } = (req.body ?? {}) as { note?: string }
     const text = String(note ?? '').slice(0, 500)
+    // 先追加小日志再返回：接口返回即耐久，整库快照后台合并（BUG-06）
     repo.upsertNote(task_id, user.user_id, text)
-    return { ok: true, note: text, visibility: 'self_only', counted_in_stats: false }
+    return { ok: true, note: text, persisted: true, visibility: 'self_only', counted_in_stats: false }
   })
 
   app.get('/api/labels', async () => ({ labels: ERROR_LABELS as ErrorLabel[] }))

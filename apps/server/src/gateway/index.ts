@@ -206,7 +206,7 @@ export interface ProviderHealth {
 }
 
 /**
- * 三通道连接自检。只发 1 token 的探活请求，不会把任何题目内容送出去。
+ * 五通道连接自检。只发 1 token 的探活请求，不会把任何题目内容送出去。
  * 在 mock 模式下明确返回 unconfigured，避免把「演示」伪装成「已接真模型」。
  */
 export async function healthCheck(): Promise<{

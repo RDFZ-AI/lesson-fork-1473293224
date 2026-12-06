@@ -40,7 +40,7 @@ app.addHook('onSend', async (req, reply, payload) => {
   reply.header('Referrer-Policy', 'no-referrer')
   reply.header(
     'Content-Security-Policy',
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'",
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
   )
   if (String(req.headers['x-forwarded-proto'] ?? '') === 'https') {
     reply.header('Strict-Transport-Security', 'max-age=31536000')
@@ -68,8 +68,21 @@ if (fs.existsSync(webDist)) {
     decorateReply: false,
   })
   app.setNotFoundHandler((req, reply) => {
+    const pathname = (req.url.split('?')[0] || '/').replace(/\/+$/, '') || '/'
+    const notFound = () => reply.code(404).send({ error: { code: 'NOT_FOUND', message: '资源不存在' } })
     if (req.url.startsWith(BP + '/api') || req.url.startsWith(BP + '/samples')) {
       reply.code(404).send({ error: { code: 'NOT_FOUND', message: '接口不存在' } })
+      return
+    }
+    // 带扩展名的静态资源缺失 → 404，不能回 index.html（BUG-23）
+    if (/\.[a-z0-9]{2,5}$/i.test(pathname)) {
+      notFound()
+      return
+    }
+    // hash 路由下应用只有基址根入口，其它路径一律 404
+    const rel = BP && pathname.startsWith(BP) ? pathname.slice(BP.length) || '/' : pathname
+    if (rel !== '/') {
+      notFound()
       return
     }
     reply.type('text/html').send(fs.createReadStream(path.join(webDist, 'index.html')))
@@ -78,6 +91,7 @@ if (fs.existsSync(webDist)) {
 
 app.setErrorHandler((error, _req, reply) => {
   if (error instanceof ApiError) {
+    if (error.retryAfter) reply.header('Retry-After', String(error.retryAfter))
     reply.code(error.status).send({
       error: { code: error.code, message: error.message, hint: error.hint ?? null },
     })
