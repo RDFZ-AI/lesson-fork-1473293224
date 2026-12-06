@@ -21,6 +21,33 @@ function opSeq(v: string): string[] {
   return t.match(/>=|<=|!=|[<>=]/g) ?? []
 }
 
+/** 把表达式投影成“变量之间的关系”：b>a>1>c 对 {a,b,c} 得到 [b>a, a>c]（中间量按同向传递消去） */
+function varRelations(expr: string, vars: string[]): string[] {
+  const norm = (expr || '')
+    .replace(/\\geq|≥/g, '>=')
+    .replace(/\\leq|≤/g, '<=')
+    .replace(/\\neq|≠/g, '!=')
+    .replace(/\s+/g, '')
+  const parts = norm.split(/(>=|<=|!=|[<>=])/)
+  const terms: string[] = [parts[0] ?? '']
+  const ops: string[] = []
+  for (let i = 1; i < parts.length; i += 2) {
+    ops.push(parts[i])
+    terms.push(parts[i + 1] ?? '')
+  }
+  const varIdx = terms.map((t, i) => (vars.includes(t) ? i : -1)).filter((i) => i >= 0)
+  const out: string[] = []
+  for (let k = 0; k < varIdx.length - 1; k++) {
+    const i = varIdx[k]
+    const j = varIdx[k + 1]
+    const seg = ops.slice(i, j)
+    const same = seg.length > 0 && seg.every((o) => o === seg[0])
+    // 中间隔着非变量项时，只有同向比较才能传递；否则保留不确定标记
+    out.push(same ? `${terms[i]}${seg[0]}${terms[j]}` : `${terms[i]}?${terms[j]}`)
+  }
+  return out
+}
+
 export interface OracleLike {
   node_id: string
   step: number | null
@@ -179,11 +206,20 @@ export function gradeConfirmed(input: GradeInput): GradeResult {
     evidence: j.evidence,
   }))
 
-  // 结论一致性：末步方向与标准答案不一致时，不得判全对
+  // 结论一致性：把标准答案与学生最后一步都投影到“变量之间的关系”，
+  // 这样 b>a>c 与 b>a>1>c 视为同一结论（中间量 1 不参与比较）
   const finalStep = steps[steps.length - 1]
-  const stdOps = opSeq(input.answer)
-  const stuOps = opSeq(finalStep?.latex ?? finalStep?.text ?? '')
-  if (judgements.every((j) => j.verdict === 'correct') && stdOps.length && stuOps.length && stdOps.join('') !== stuOps.join('')) {
+  const varsOf = (expr: string) =>
+    Array.from(new Set((expr || '').match(/[a-zA-Z](?![a-zA-Z])/g) ?? [])).sort()
+  const stdVars = varsOf(input.answer)
+  const stdRel = varRelations(input.answer, stdVars)
+  const stuRel = varRelations(finalStep?.latex ?? finalStep?.text ?? '', stdVars)
+  if (
+    judgements.every((j) => j.verdict === 'correct') &&
+    stdRel.length &&
+    stuRel.length &&
+    stdRel.join('|') !== stuRel.join('|')
+  ) {
     const last = judgements[judgements.length - 1]
     last.verdict = 'wrong'
     last.score = 0.2

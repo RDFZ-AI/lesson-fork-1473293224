@@ -8,7 +8,7 @@
 
 ### 判题与掌握态（P0）
 
-- **BUG-01** 比较符归一化后严格比对（`> < ≥ ≤ ≠ =`），方向不一致直接判 `wrong`；新增“结论一致性”校验，末步方向与标准答案不符时不得判 `correct`。
+- **BUG-01** 比较符归一化后严格比对（`> < ≥ ≤ ≠ =`），方向不一致直接判 `wrong`；新增“结论一致性”校验：标准答案与学生结论都投影到变量关系（`b>a>1>c` 与 `b>a>c` 视为同一结论），方向不符时不得判 `correct`。
 - **BUG-02** 掌握态以 `review_states` 为唯一数据源，支持单轮会话（`rounds_planned=1`）；台账/详情/筛选复用同一 `stateOf`。
 - **BUG-03** 复做串题防护改为校验「批改记录的 `confirm_id` 是否本次提交」，不一致返回 `409 CONFIRM_MISMATCH`。
 
@@ -31,7 +31,7 @@
 - **BUG-13** 新增台账详情页（`#/ledger/:id`）与只读批改页（`#/grade/:id`）；删除未挂载的 `RecordsView`。
 - **BUG-14** 补齐 192/512/maskable 图标；SW 导航 network-first、哈希资源 cache-first、缓存名带构建版本、离线回退随 scope；更新后提示刷新。
 - **BUG-16** 台账/复习/记录统一 `limit`（默认 20，≤50）+ `offset` + `has_more`，前端“加载更多”。
-- **BUG-17** hash 路由（`#/flow`、`#/ledger/:id`、`#/grade/:id`、`#/review`、`#/feynman/:id`、`#/bank`）；批改完成写 URL，刷新可复原。
+- **BUG-17** hash 路由（`#/flow`、`#/ledger/:id`、`#/grade/:id`、`#/review`、`#/feynman/:id`、`#/bank`）；批改完成写 URL，刷新可复原；确认页有未提交编辑时切换视图/关闭页面会二次确认。
 - **BUG-18** 费曼页先查 `by-grade`，有会话直接展示结论，只有“再检验一次”才新建。
 - **BUG-20** CORS 改 `CORS_ORIGINS` 白名单；补 CSP（含 `font-src data:`）、`X-Frame-Options`、`Referrer-Policy`、`nosniff`，HTTPS 下加 HSTS。
 - **BUG-21** 凭据错误返回 `401 BAD_CREDENTIALS`。

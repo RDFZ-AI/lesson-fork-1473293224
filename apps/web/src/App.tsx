@@ -47,6 +47,23 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.phase, state.grade?.task_id])
 
+  // 确认页有未提交编辑时，切换视图先确认（BUG-17）
+  const confirmDirty = state.phase === 'confirming'
+  const guard = (fn: () => void) => {
+    if (confirmDirty && !window.confirm('确认页还有未提交的修改，离开将丢失。确定离开？')) return
+    fn()
+  }
+
+  useEffect(() => {
+    if (!confirmDirty) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [confirmDirty])
+
   function handleLogout() {
     void logout()
     flow.reset()
@@ -114,16 +131,16 @@ export default function App() {
         </div>
 
         <nav className="tabs" role="tablist">
-          <button aria-selected={tab === 'flow'} onClick={() => navigate('/flow')}>
+          <button aria-selected={tab === 'flow'} onClick={() => guard(() => navigate('/flow'))}>
             批改台
           </button>
-          <button aria-selected={tab === 'ledger'} onClick={() => navigate('/ledger')}>
+          <button aria-selected={tab === 'ledger'} onClick={() => guard(() => navigate('/ledger'))}>
             台账
           </button>
-          <button aria-selected={tab === 'review'} onClick={() => navigate('/review')}>
+          <button aria-selected={tab === 'review'} onClick={() => guard(() => navigate('/review'))}>
             今日复习
           </button>
-          <button aria-selected={tab === 'bank'} onClick={() => navigate('/bank')}>
+          <button aria-selected={tab === 'bank'} onClick={() => guard(() => navigate('/bank'))}>
             知识脉络
           </button>
         </nav>
