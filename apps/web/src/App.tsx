@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { logout, restoreSession, type PublicUser } from './lib/api'
+import { navigate, useRoute } from './lib/router'
 import { useFlow } from './store/useFlow'
 import { LoginView } from './pages/LoginView'
 import { UploadView } from './pages/UploadView'
@@ -8,6 +9,7 @@ import { ConfirmView } from './pages/ConfirmView'
 import { GradeView } from './pages/GradeView'
 import { BankView } from './pages/BankView'
 import { LedgerView } from './pages/LedgerView'
+import { LedgerDetailView } from './pages/LedgerDetailView'
 import { ReviewView } from './pages/ReviewView'
 import { FeynmanView } from './pages/FeynmanView'
 import { ReviewResultView } from './pages/ReviewResultView'
@@ -16,16 +18,14 @@ import { useLayoutTier } from './features/responsive/useLayoutTier'
 import { Badge, Banner, Spinner, Stepper } from './components/ui'
 
 const STEPS = ['拍照上传', '双通道识别', '回显确认', '首次批改']
-type View = 'flow' | 'ledger' | 'review' | 'feynman' | 'bank'
 
 export default function App() {
   useLayoutTier()
   const flow = useFlow()
   const { state } = flow
+  const route = useRoute()
   const [user, setUser] = useState<PublicUser | null>(null)
   const [ready, setReady] = useState(false)
-  const [view, setView] = useState<View>('flow')
-  const [feynmanGradeId, setFeynmanGradeId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const booted = useRef(false)
 
@@ -39,23 +39,23 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // 批改完成后把 task_id 写进 URL：刷新/分享都能回到这道题（BUG-17）
+  useEffect(() => {
+    if (state.phase === 'graded' && state.grade?.task_id && route.name === 'flow') {
+      navigate(`/grade/${state.grade.task_id}`, { silent: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.phase, state.grade?.task_id])
+
   function handleLogout() {
-    logout()
+    void logout()
     flow.reset()
     setUser(null)
     setSettingsOpen(false)
-    setView('flow')
+    navigate('/flow', { replace: true })
   }
 
-  function openFeynman(gradeTaskId: string) {
-    setFeynmanGradeId(gradeTaskId)
-    setView('feynman')
-  }
-
-  function startRedo(gradeTaskId: string) {
-    flow.startRedo(gradeTaskId)
-    setView('flow')
-  }
+  const tab = route.name === 'ledger-detail' ? 'ledger' : route.name === 'grade' ? 'flow' : route.name
 
   const stepIndex =
     state.phase === 'upload'
@@ -114,16 +114,16 @@ export default function App() {
         </div>
 
         <nav className="tabs" role="tablist">
-          <button aria-selected={view === 'flow'} onClick={() => setView('flow')}>
+          <button aria-selected={tab === 'flow'} onClick={() => navigate('/flow')}>
             批改台
           </button>
-          <button aria-selected={view === 'ledger'} onClick={() => setView('ledger')}>
+          <button aria-selected={tab === 'ledger'} onClick={() => navigate('/ledger')}>
             台账
           </button>
-          <button aria-selected={view === 'review'} onClick={() => setView('review')}>
+          <button aria-selected={tab === 'review'} onClick={() => navigate('/review')}>
             今日复习
           </button>
-          <button aria-selected={view === 'bank'} onClick={() => setView('bank')}>
+          <button aria-selected={tab === 'bank'} onClick={() => navigate('/bank')}>
             知识脉络
           </button>
         </nav>
@@ -142,16 +142,61 @@ export default function App() {
       <main className="shell">
         {state.sessionError && <Banner tone="err">服务端连接失败：{state.sessionError}</Banner>}
 
-        {view === 'bank' && <BankView />}
-        {view === 'ledger' && (
-          <LedgerView onFeynman={openFeynman} onRedo={startRedo} onOpenRecord={openFeynman} />
-        )}
-        {view === 'review' && <ReviewView onRedo={startRedo} onOpenRecord={openFeynman} />}
-        {view === 'feynman' && feynmanGradeId && (
-          <FeynmanView gradeTaskId={feynmanGradeId} onBack={() => setView('ledger')} />
+        {route.name === 'bank' && <BankView />}
+
+        {route.name === 'ledger' && (
+          <LedgerView
+            onDetail={(id) => navigate(`/ledger/${id}`)}
+            onGrade={(id) => navigate(`/grade/${id}`)}
+            onFeynman={(id) => navigate(`/feynman/${id}`)}
+            onRedo={(id) => {
+              flow.startRedo(id)
+              navigate('/flow')
+            }}
+          />
         )}
 
-        {view === 'flow' && (
+        {route.name === 'ledger-detail' && (
+          <LedgerDetailView
+            gradeTaskId={route.id}
+            onBack={() => navigate('/ledger')}
+            onGrade={() => navigate(`/grade/${route.id}`)}
+            onFeynman={() => navigate(`/feynman/${route.id}`)}
+            onRedo={() => {
+              flow.startRedo(route.id)
+              navigate('/flow')
+            }}
+          />
+        )}
+
+        {route.name === 'review' && (
+          <ReviewView
+            onGrade={(id) => navigate(`/grade/${id}`)}
+            onRedo={(id) => {
+              flow.startRedo(id)
+              navigate('/flow')
+            }}
+          />
+        )}
+
+        {route.name === 'feynman' && (
+          <FeynmanView gradeTaskId={route.id} onBack={() => navigate(`/ledger/${route.id}`)} />
+        )}
+
+        {route.name === 'grade' && (
+          <GradePage
+            id={route.id}
+            flow={flow}
+            onBack={() => navigate('/ledger')}
+            onFeynman={(id) => navigate(`/feynman/${id}`)}
+            onRedo={(id) => {
+              flow.startRedo(id)
+              navigate('/flow')
+            }}
+          />
+        )}
+
+        {route.name === 'flow' && (
           <>
             {state.redoOf && (
               <Banner tone="info">
@@ -190,10 +235,17 @@ export default function App() {
 
             {state.phase === 'confirming' && <ConfirmView flow={flow} />}
             {state.phase === 'graded' && state.grade && (
-              <GradeView flow={flow} onFeynman={openFeynman} onRedo={startRedo} />
+              <GradeView
+                flow={flow}
+                onFeynman={(id) => navigate(`/feynman/${id}`)}
+                onRedo={(id) => {
+                  flow.startRedo(id)
+                  navigate('/flow')
+                }}
+              />
             )}
             {state.phase === 'reviewed' && (
-              <ReviewResultView flow={flow} onBack={() => setView('review')} />
+              <ReviewResultView flow={flow} onBack={() => navigate('/review')} />
             )}
           </>
         )}
@@ -210,5 +262,57 @@ export default function App() {
         onLogout={handleLogout}
       />
     </div>
+  )
+}
+
+/** 直达/刷新进入批改结果：先按 task_id 复原，再复用同一个只读批改视图 */
+function GradePage({
+  id,
+  flow,
+  onBack,
+  onFeynman,
+  onRedo,
+}: {
+  id: string
+  flow: ReturnType<typeof useFlow>
+  onBack: () => void
+  onFeynman: (id: string) => void
+  onRedo: (id: string) => void
+}) {
+  const loaded = flow.state.grade?.task_id === id
+  useEffect(() => {
+    if (!loaded) void flow.hydrateFromTask(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id])
+
+  if (!loaded) {
+    return (
+      <div className="panel" style={{ textAlign: 'center', padding: 50 }}>
+        {flow.state.error ? (
+          <Banner tone="err">{flow.state.error.detail ?? flow.state.error.title}</Banner>
+        ) : (
+          <>
+            <Spinner /> <span className="hint">正在加载批改结果…</span>
+          </>
+        )}
+        <div className="row" style={{ justifyContent: 'center', marginTop: 12 }}>
+          <button className="btn" onClick={onBack}>
+            回台账
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <button className="btn btn-sm" onClick={onBack}>
+          ← 返回台账
+        </button>
+        <span className="hint">这是已保存的批改记录，仅供回看。</span>
+      </div>
+      <GradeView flow={flow} onFeynman={onFeynman} onRedo={onRedo} />
+    </>
   )
 }

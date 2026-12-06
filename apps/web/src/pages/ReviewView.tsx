@@ -4,10 +4,10 @@ import { Badge, Banner, EmptyState, PanelHead, Spinner } from '../components/ui'
 
 export function ReviewView({
   onRedo,
-  onOpenRecord,
+  onGrade,
 }: {
   onRedo: (gradeTaskId: string) => void
-  onOpenRecord: (gradeTaskId: string) => void
+  onGrade: (gradeTaskId: string) => void
 }) {
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState<string | null>(null)
@@ -66,7 +66,7 @@ export function ReviewView({
               </div>
             </div>
             <div className="ledger-actions">
-              <button className="btn btn-sm" onClick={() => onOpenRecord(r.grade_task_id)}>
+              <button className="btn btn-sm" onClick={() => onGrade(r.grade_task_id)}>
                 看解析
               </button>
               <button className="btn btn-sm btn-primary" onClick={() => onRedo(r.grade_task_id)}>

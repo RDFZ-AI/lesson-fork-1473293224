@@ -11,8 +11,10 @@ export function GradeView({ flow, onFeynman, onRedo }: { flow: FlowApi; onFeynma
   const locate = state.locate
   const [derivation, setDerivation] = useState<{ text: string; latex: string | null }[] | null>(null)
   const [unlocking, setUnlocking] = useState(false)
+  const [derivationError, setDerivationError] = useState<string | null>(null)
   const [note, setNote] = useState(grade.student_free_note ?? '')
-  const [saving, setSaving] = useState<'idle' | 'saving' | 'saved'>('idle')
+  const [saving, setSaving] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
+  const [noteError, setNoteError] = useState<string | null>(null)
 
   const el = grade.error_localization
   const isCorrect = grade.overall === 'correct'
@@ -20,11 +22,14 @@ export function GradeView({ flow, onFeynman, onRedo }: { flow: FlowApi; onFeynma
 
   async function unlock() {
     setUnlocking(true)
+    setDerivationError(null)
     try {
       const res = await api.derivation(grade.task_id)
       setDerivation(res.derivation)
-    } catch {
-      setDerivation([])
+    } catch (e) {
+      // 请求失败 ≠ 没有内容：保留重试入口，不显示“暂无推导”
+      setDerivation(null)
+      setDerivationError(e instanceof Error ? e.message : '加载失败')
     } finally {
       setUnlocking(false)
     }
@@ -32,12 +37,14 @@ export function GradeView({ flow, onFeynman, onRedo }: { flow: FlowApi; onFeynma
 
   async function saveNote() {
     setSaving('saving')
+    setNoteError(null)
     try {
       await api.saveNote(grade.task_id, note)
       setSaving('saved')
       setTimeout(() => setSaving('idle'), 1800)
-    } catch {
-      setSaving('idle')
+    } catch (e) {
+      setSaving('failed')
+      setNoteError(e instanceof Error ? e.message : '保存失败，请重试')
     }
   }
 
@@ -205,7 +212,16 @@ export function GradeView({ flow, onFeynman, onRedo }: { flow: FlowApi; onFeynma
 
           <section className="panel">
             <PanelHead eyebrow="Full Solution" title="完整逐步推导" sub="默认收起" />
-            {!derivation ? (
+            {derivationError ? (
+              <div className="locked-panel">
+                <h3>加载失败</h3>
+                <p>{derivationError}</p>
+                <button className="btn btn-primary" onClick={() => void unlock()} disabled={unlocking}>
+                  {unlocking ? <Spinner /> : null}
+                  {unlocking ? '重试中…' : '重试'}
+                </button>
+              </div>
+            ) : !derivation ? (
               <div className="locked-panel">
                 <h3>🔒 已收起</h3>
                 <p>先按上面的骨架自己推一遍，再对照完整解析，效果更好。</p>
@@ -246,9 +262,10 @@ export function GradeView({ flow, onFeynman, onRedo }: { flow: FlowApi; onFeynma
             />
             <div className="row" style={{ marginTop: 8 }}>
               <button className="btn btn-sm" onClick={() => void saveNote()} disabled={saving === 'saving'}>
-                {saving === 'saving' ? '保存中…' : saving === 'saved' ? '已保存' : '保存补充'}
+                {saving === 'saving' ? '保存中…' : saving === 'saved' ? '已保存' : saving === 'failed' ? '保存失败，重试' : '保存补充'}
               </button>
               <span className="hint">不会进入任何统计口径，也不影响错因标签。</span>
+              {noteError && <span className="hint" style={{ color: 'var(--err)' }}>{noteError}</span>}
             </div>
           </section>
 

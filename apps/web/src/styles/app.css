@@ -2373,3 +2373,24 @@ input.field.latex {
 /* 台账操作横排，主次：详情 > 复做 > 讲给同学听 */
 .ledger-actions { flex-direction: row !important; flex-wrap: wrap; align-items: center; }
 @media (max-width: 767px) { .ledger-actions { gap: 6px; } }
+
+/* ============================== v0.4.1：台账详情 ============================== */
+.detail-block {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: #fffdf8;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+.detail-block h3 {
+  font-size: 14px;
+  margin-bottom: 10px;
+  color: var(--ink-2);
+  letter-spacing: 0.02em;
+}
+.detail-stem { font-size: 14.5px; line-height: 1.8; }
+.detail-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.detail-steps li.bad { color: var(--err); }
+.detail-step-goal { font-size: 13.5px; line-height: 1.6; }
+.detail-step-formula { margin-top: 2px; font-size: 13px; color: var(--ink-2); }
+.detail-list { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); display: flex; flex-direction: column; gap: 4px; }

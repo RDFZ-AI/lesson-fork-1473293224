@@ -36,17 +36,34 @@ export function FeynmanView({ gradeTaskId, onBack }: { gradeTaskId: string; onBa
   const recorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
 
-  async function load() {
+  const [loading, setLoading] = useState(true)
+
+  /**
+   * 进入页面先看历史：已完成会话直接展示结论，不新建（BUG-18）。
+   * force=true 才显式新建一次检验。
+   */
+  async function load(force = false) {
+    setLoading(true)
+    setError(null)
     try {
+      if (!force) {
+        const history = await api.feynmanByGrade(gradeTaskId)
+        if (history?.latest) {
+          setView(history.latest)
+          return
+        }
+      }
       const v = await api.feynmanStart(gradeTaskId)
       setView(v)
     } catch (e) {
       setError(e instanceof Error ? e.message : '无法开始费曼检验')
+    } finally {
+      setLoading(false)
     }
   }
 
   useEffect(() => {
-    void load()
+    void load(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gradeTaskId])
 
@@ -110,7 +127,7 @@ export function FeynmanView({ gradeTaskId, onBack }: { gradeTaskId: string; onBa
           sub="同学没学过这道题，会用它自己的话追问你"
         />
         <button className="btn btn-sm" onClick={onBack}>
-          返回台账
+          返回详情
         </button>
       </div>
 
@@ -121,7 +138,7 @@ export function FeynmanView({ gradeTaskId, onBack }: { gradeTaskId: string; onBa
 
       {error && <Banner tone="err">{error}</Banner>}
 
-      {!view && (
+      {loading && !view && (
         <div className="hint">
           <Spinner /> 正在准备…
         </div>
@@ -209,7 +226,7 @@ export function FeynmanView({ gradeTaskId, onBack }: { gradeTaskId: string; onBa
             <button className="btn" onClick={onBack}>
               回台账
             </button>
-            <button className="btn btn-primary" onClick={() => void load()}>
+            <button className="btn btn-primary" onClick={() => void load(true)}>
               再检验一次
             </button>
           </div>

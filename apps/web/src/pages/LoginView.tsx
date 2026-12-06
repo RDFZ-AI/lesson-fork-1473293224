@@ -12,6 +12,7 @@ export function LoginView({ onAuthed }: { onAuthed: (u: PublicUser) => void }) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState<'form' | 'demo' | null>(null)
   const [error, setError] = useState<{ msg: string; hint?: string } | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [meta, setMeta] = useState<Meta | null>(null)
 
   useEffect(() => {
@@ -24,13 +25,17 @@ export function LoginView({ onAuthed }: { onAuthed: (u: PublicUser) => void }) {
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
+    setNotice(null)
     setBusy('form')
     try {
-      const user =
-        mode === 'login'
-          ? await loginWithPassword(email.trim(), password)
-          : await registerAccount(email.trim(), password, name)
-      onAuthed(user)
+      if (mode === 'login') {
+        onAuthed(await loginWithPassword(email.trim(), password))
+      } else {
+        // 注册不再自动登录：已注册与未注册返回同一响应，避免邮箱枚举（BUG-11）
+        const r = await registerAccount(email.trim(), password, name)
+        setNotice(r.message ?? '注册请求已受理，请使用该邮箱登录')
+        setMode('login')
+      }
     } catch (err) {
       const e2 = err as ApiError
       setError({ msg: e2.message ?? '操作失败', hint: e2.hint })
@@ -71,7 +76,8 @@ export function LoginView({ onAuthed }: { onAuthed: (u: PublicUser) => void }) {
           </button>
         </div>
 
-        {error && (
+        {notice && <Banner tone="ok">{notice}</Banner>}
+      {error && (
           <Banner tone="err">
             {error.msg}
             {error.hint && <div className="hint" style={{ marginTop: 4 }}>{error.hint}</div>}

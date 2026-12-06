@@ -48,7 +48,18 @@ function storeTokens(access: string, refresh?: string) {
   }
 }
 
-export function logout() {
+export async function logout(): Promise<void> {
+  // 通知服务端递增 token_version，旧令牌立即失效（BUG-10）
+  if (accessToken) {
+    try {
+      await fetch(apiPath('/api/auth/logout'), {
+        method: 'POST',
+        headers: { authorization: `Bearer ${accessToken}` },
+      })
+    } catch {
+      /* 离线也允许本地退出 */
+    }
+  }
   accessToken = ''
   refreshToken = ''
   localStorage.removeItem(ACCESS_KEY)
@@ -108,14 +119,14 @@ export async function registerAccount(
   email: string,
   password: string,
   display_name: string,
-): Promise<PublicUser> {
+): Promise<{ pending: boolean; message: string }> {
   const res = await fetch(apiPath('/api/auth/register'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email, password, display_name }),
   })
   if (!res.ok) throw await parseError(res)
-  return authBody(await res.json())
+  return (await res.json()) as { pending: boolean; message: string }
 }
 
 export async function loginDemo(): Promise<PublicUser> {
@@ -279,11 +290,13 @@ export const api = {
 
   /* ------------------------------ V4 新增接口 ------------------------------ */
 
-  ledger: (params: { labels?: string[]; state?: string; days?: number } = {}) => {
+  ledger: (params: { labels?: string[]; state?: string; days?: number; limit?: number; offset?: number } = {}) => {
     const qs = new URLSearchParams()
     if (params.labels?.length) qs.set('labels', params.labels.join(','))
     if (params.state) qs.set('state', params.state)
     if (params.days) qs.set('days', String(params.days))
+    if (params.limit) qs.set('limit', String(params.limit))
+    if (params.offset) qs.set('offset', String(params.offset))
     return request<any>(`/ledger${qs.toString() ? `?${qs.toString()}` : ''}`)
   },
   ledgerDetail: (grade_task_id: string) => request<any>(`/ledger/${grade_task_id}`),
@@ -311,6 +324,9 @@ export const api = {
     form.append('file', file, filename)
     return request<{ text: string; meta: any }>('/asr', { method: 'POST', body: form })
   },
+
+  signImage: (imageId: string) =>
+    request<{ url: string; expires_in: number }>(`/images/${imageId}/sign`),
 }
 
 export interface RecordItem {
@@ -368,7 +384,3 @@ export async function pollTask(
 
 export const assetUrl = (u: string) => API_BASE + u
 
-export function imageUrl(image_uri: string): string {
-  const sep = image_uri.includes('?') ? '&' : '?'
-  return `${API_BASE}${image_uri}${sep}token=${encodeURIComponent(accessToken)}`
-}

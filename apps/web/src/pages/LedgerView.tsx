@@ -8,27 +8,38 @@ const STATES = [
   { key: 'pending', label: '未判定', tone: 'neutral' as const },
 ]
 
+const PAGE_SIZE = 20
+
 export function LedgerView({
+  onDetail,
+  onGrade,
   onFeynman,
   onRedo,
-  onOpenRecord,
 }: {
+  onDetail: (gradeTaskId: string) => void
+  onGrade: (gradeTaskId: string) => void
   onFeynman: (gradeTaskId: string) => void
   onRedo: (gradeTaskId: string) => void
-  onOpenRecord: (gradeTaskId: string) => void
 }) {
   const [data, setData] = useState<any>(null)
+  const [items, setItems] = useState<any[]>([])
   const [labels, setLabels] = useState<string[]>([])
   const [state, setState] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [more, setMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let alive = true
     setLoading(true)
+    setError(null)
     api
-      .ledger({ labels, state: state ?? undefined })
-      .then((r) => alive && setData(r))
+      .ledger({ labels, state: state ?? undefined, limit: PAGE_SIZE, offset: 0 })
+      .then((r) => {
+        if (!alive) return
+        setData(r)
+        setItems(r.items ?? [])
+      })
       .catch((e) => alive && setError(e instanceof Error ? e.message : '加载失败'))
       .finally(() => alive && setLoading(false))
     return () => {
@@ -36,18 +47,29 @@ export function LedgerView({
     }
   }, [labels, state])
 
+  async function loadMore() {
+    setMore(true)
+    try {
+      const r = await api.ledger({ labels, state: state ?? undefined, limit: PAGE_SIZE, offset: items.length })
+      setItems((prev) => [...prev, ...(r.items ?? [])])
+      setData((prev: any) => ({ ...prev, has_more: r.has_more }))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '加载更多失败')
+    } finally {
+      setMore(false)
+    }
+  }
+
   function toggleLabel(l: string) {
     setLabels((p) => (p.includes(l) ? p.filter((x) => x !== l) : [...p, l]))
   }
-
-  const items = data?.items ?? []
 
   return (
     <div className="panel">
       <PanelHead
         eyebrow="Ledger"
         title="错题台账"
-        sub={data ? `共 ${data.total} 题 · 当前筛选 ${data.filtered} 题` : undefined}
+        sub={data ? `共 ${data.total_all ?? data.total} 题 · 当前筛选 ${data.total_filtered ?? data.total} 题` : undefined}
       />
 
       <div className="ledger-stats">
@@ -106,8 +128,8 @@ export function LedgerView({
       )}
       {data && items.length === 0 && (
         <EmptyState
-          title={data.total === 0 ? '台账还是空的' : '没有符合筛选条件的题'}
-          desc={data.total === 0 ? '去「批改台」完成一道错题的首次批改，它会自动进入复习计划' : '试试取消筛选'}
+          title={data.total_all === 0 ? '台账还是空的' : '没有符合筛选条件的题'}
+          desc={data.total_all === 0 ? '去「批改台」完成一道错题的首次批改，它会自动进入复习计划' : '试试取消筛选'}
         />
       )}
 
@@ -135,8 +157,11 @@ export function LedgerView({
                 </div>
               </div>
               <div className="ledger-actions">
-                <button className="btn btn-sm" onClick={() => onOpenRecord(r.grade_task_id)}>
+                <button className="btn btn-sm" onClick={() => onDetail(r.grade_task_id)}>
                   详情
+                </button>
+                <button className="btn btn-sm" onClick={() => onGrade(r.grade_task_id)}>
+                  看解析
                 </button>
                 <button className="btn btn-sm" onClick={() => onRedo(r.grade_task_id)}>
                   复做
@@ -149,6 +174,15 @@ export function LedgerView({
           )
         })}
       </div>
+
+      {data?.has_more && (
+        <div className="row" style={{ justifyContent: 'center', marginTop: 14 }}>
+          <button className="btn" onClick={() => void loadMore()} disabled={more}>
+            {more ? <Spinner /> : null}
+            {more ? '加载中…' : `加载更多（已显示 ${items.length} / ${data.total_filtered ?? data.total}）`}
+          </button>
+        </div>
+      )}
     </div>
   )
 }

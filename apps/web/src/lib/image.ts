@@ -1,5 +1,7 @@
 /** 客户端图片预处理：EXIF 方向校正 → 长边降采样 → JPEG 重编码 → 感知哈希 / 清晰度自检 */
 
+export const MAX_UPLOAD_BYTES = 12 * 1024 * 1024
+
 const LONG_EDGE = 1800
 const HASH_SIZE = 8
 

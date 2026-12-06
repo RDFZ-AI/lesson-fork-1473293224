@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
-import { api, ApiError, imageUrl, pollTask } from '../lib/api'
+import { api, ApiError, pollTask } from '../lib/api'
+import { MAX_UPLOAD_BYTES } from '../lib/image'
 import { prepareImage, type PreparedImage } from '../lib/image'
 import type {
   BBox,
@@ -48,6 +49,9 @@ interface UploadMeta {
   dedup_hit: boolean
   duplicate_of: string | null
   sample_id: string | null
+  sample_bound?: boolean
+  /** 短时签名地址，<img> 用它拉原图（不用 access token） */
+  image_src?: string
 }
 
 const EMPTY: FlowState = {
@@ -143,6 +147,12 @@ export function useFlow() {
           { sampleId, phash: prepared.phash, isExam },
           (pct) => patch({ uploadPct: pct }),
         )) as UploadMeta
+        try {
+          const signed = await api.signImage(meta.image_id)
+          meta.image_src = signed.url
+        } catch {
+          meta.image_src = ''
+        }
         patch({
           uploadMeta: meta,
           uploading: false,
@@ -169,6 +179,17 @@ export function useFlow() {
   const pickFile = useCallback(
     async (file: File, isExam: boolean) => {
       patch({ error: null })
+      // 原图就超过 12MB 时直接提示，不发起请求（BUG-07）
+      if (file.size > MAX_UPLOAD_BYTES) {
+        patch({
+          error: {
+            title: '原图超过 12MB',
+            detail: '请压缩或重新拍摄后再上传',
+            hint: '手机可在相册里裁切或使用“小图”模式',
+          },
+        })
+        return
+      }
       try {
         const prepared = await prepareImage(file)
         preparedRef.current = prepared
@@ -191,12 +212,26 @@ export function useFlow() {
     async (sampleId: string, imageUrlPath: string, isExam: boolean) => {
       patch({ error: null, uploading: true, uploadPct: 0 })
       try {
-        // 走真实链路：下载样本图 → 客户端预处理 → 上传 → 再识别
+        // 样本图已是服务端裁好的原图：直接原样上传，不做客户端重编码，
+        // 否则字节变了会被服务端的样本哈希校验拒绝绑定（BUG-19）
         const res = await fetch(imageUrlPath)
         if (!res.ok) throw new Error('样本图片加载失败')
         const blob = await res.blob()
-        const file = new File([blob], `${sampleId}.png`, { type: blob.type || 'image/png' })
-        const prepared = await prepareImage(file)
+        const prepared: PreparedImage = {
+          blob,
+          name: `${sampleId}.png`,
+          url: URL.createObjectURL(blob),
+          width: 0,
+          height: 0,
+          sharpness: 0,
+          originalBytes: blob.size,
+          // 仅用于去重提示，不参与服务端样本绑定（绑定向来以 sha256 为准）
+          phash: Array.from(sampleId)
+            .map((c) => c.charCodeAt(0).toString(16).padStart(2, '0'))
+            .join('')
+            .slice(0, 16)
+            .padEnd(16, '0'),
+        }
         preparedRef.current = prepared
         patch({ prepared, sampleId, isExam })
         await doUpload(prepared, sampleId, isExam)
@@ -504,6 +539,47 @@ export function useFlow() {
     setState((s) => ({ ...EMPTY, meta: s.meta, phase: 'upload', redoOf: gradeTaskId }))
   }, [])
 
+  /** 刷新/直达链接时按 task_id 复原批改页（BUG-17） */
+  const hydrateFromTask = useCallback(async (taskId: string) => {
+    patch({ phase: 'grading', stageText: '正在加载批改结果', error: null })
+    try {
+      const [rec, detail] = await Promise.all([api.record(taskId), api.ledgerDetail(taskId)])
+      setState((s) => ({
+        ...EMPTY,
+        meta: s.meta,
+        phase: 'graded',
+        grade: rec,
+        locate: detail?.locate
+          ? ({
+              hit: true,
+              question_id: rec.provenance?.question_id ?? null,
+              stem: detail.locate.stem ?? null,
+              knowledge_points: detail.locate.knowledge_points ?? [],
+              standard_solution: null,
+              source: detail.locate.source,
+              meta: {
+                notice: null,
+                matched_by: 'fingerprint',
+                score: 1,
+                derivation: [],
+                dual_retrieval: { enabled: false, reason: 'saved', candidates: [] },
+              },
+            } as unknown as LocateResult)
+          : null,
+        confirm: {
+          confirm_id: (rec as any).confirm_id,
+          version: 1,
+          confirmed_at: (rec as any).created_at,
+        } as unknown as ConfirmedSolution,
+      }))
+    } catch (e) {
+      patch({
+        phase: 'upload',
+        error: { title: '无法打开该批改记录', detail: e instanceof Error ? e.message : '记录不存在或已删除' },
+      })
+    }
+  }, [patch])
+
   const reset = useCallback(() => {
     if (preparedRef.current) URL.revokeObjectURL(preparedRef.current.url)
     preparedRef.current = null
@@ -511,7 +587,7 @@ export function useFlow() {
   }, [])
 
   const imageSrc = state.uploadMeta
-    ? imageUrl(state.uploadMeta.image_uri)
+    ? state.uploadMeta.image_src || ''
     : state.prepared?.url ?? ''
 
   return {
@@ -537,6 +613,7 @@ export function useFlow() {
     reset,
     clearError,
     startRedo,
+    hydrateFromTask,
   }
 }
 
